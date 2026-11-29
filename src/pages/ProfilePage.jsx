@@ -12,6 +12,11 @@ function formatRange(range) {
   return Math.round(range.min) + '°–' + Math.round(range.max) + '°';
 }
 
+function formatElapsed(seconds) {
+  const safeSeconds = Math.max(0, Math.floor(seconds || 0));
+  return `${Math.floor(safeSeconds / 60)}:${String(safeSeconds % 60).padStart(2, '0')}`;
+}
+
 export default function ProfilePage() {
   const [query, setQuery] = useState('');
   const [profile, setProfile] = useState({ name: '', email: '', height_cm: '', weight_kg: '' });
@@ -97,8 +102,8 @@ export default function ProfilePage() {
       <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 className="text-xl font-semibold text-white">Flexibility & mobility focus</h2>
-            <p className="mt-1 text-sm text-neutral-400">These notes are generated after you stop a workout.</p>
+            <h2 className="text-xl font-semibold text-white">Workout history & movement review</h2>
+            <p className="mt-1 text-sm text-neutral-400">Open a session review to see repeated cues, tracking gaps, warnings, and suggested next steps.</p>
           </div>
           <input
             value={query}
@@ -178,18 +183,66 @@ export default function ProfilePage() {
                     </span>
                   </div>
 
-                  {summary.formIssues?.length > 0 && (
-                    <p className="text-xs leading-relaxed text-neutral-500">
-                      Repeated cues: {summary.formIssues.slice(0, 3).map(issue => issue.label).join(', ')}.
-                    </p>
-                  )}
+                  <details className="session-review">
+                    <summary>Open interactive session review</summary>
+                    <div className="session-review-content">
+                      <div>
+                        <h4>{summary.review?.title || summary.risk?.label || 'Session review'}</h4>
+                        <p>{summary.review?.message || summary.risk?.message || 'No session warning was recorded.'}</p>
+                        <p><strong>Next step:</strong> {summary.review?.action || summary.risk?.action || 'Continue within a comfortable range.'}</p>
+                      </div>
+
+                      {summary.formIssues?.length > 0 && (
+                        <div>
+                          <h4>Repeated form cues</h4>
+                          <ul>
+                            {summary.formIssues.slice(0, 5).map(issue => (
+                              <li key={issue.key}>{issue.label} · {issue.observations} observations · {issue.durationSeconds}s</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {summary.unavailableReasons?.length > 0 && (
+                        <div>
+                          <h4>Movement not tracked</h4>
+                          <ul>
+                            {summary.unavailableReasons.slice(0, 4).map(reason => (
+                                <li key={reason.key}>
+                                  {reason.label} · {reason.observations} observations · {reason.durationSeconds}s
+                                </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {summary.riskEvents?.length > 0 && (
+                        <div>
+                          <h4>Warnings during this session</h4>
+                          <ul>
+                            {summary.riskEvents.map(event => (
+                              <li key={event.key}>
+                                {formatElapsed(event.firstSeenSeconds)} · {event.label}: {event.message}
+                                {event.occurrences > 1 ? ` Seen ${event.occurrences} times.` : ''}
+                                {event.action ? ` Next step: ${event.action}` : ''}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      <p className="session-review-note">
+                        These are camera-based observations, not a diagnosis or an injury prediction. Stop if you feel pain, dizziness, or unusual discomfort.
+                      </p>
+                    </div>
+                  </details>
                 </article>
               );
             })}
           </div>
         ) : (
           <div className="rounded-2xl border border-dashed border-neutral-800 bg-neutral-900/50 p-5 text-sm text-neutral-500">
-            No completed workout summaries found. Start an exercise and choose “Stop and save” to see movement-range notes here.
+            No completed workout summaries found. Finish or stop a timed session to save its movement review here.
           </div>
         )}
       </section>

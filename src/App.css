@@ -139,6 +139,9 @@ a { color: inherit; }
 .exercise-page .risk-card p, .exercise-page .risk-card span { color: inherit !important; }
 .exercise-page .risk-card.watch, .exercise-page .risk-card.elevated { color: var(--ink) !important; }
 .exercise-page .risk-card .risk-disclaimer { opacity: .82; }
+.exercise-page .risk-next-step summary { cursor: pointer; font-size: 11px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.exercise-page .risk-next-step p { color: inherit !important; opacity: .9; }
+.exercise-page .risk-stop-button { padding: 7px 9px; border: 2px solid var(--line); color: var(--ink); background: #fffdf8; font-size: 11px; font-weight: 700; }
 .exercise-page .bg-neutral-800 { color: var(--ink) !important; background: #ede8dd !important; }
 .exercise-page .bg-neutral-950 { background: #f2eee5 !important; }
 .exercise-page .text-emerald-200, .exercise-page .text-emerald-100, .exercise-page .text-rose-100, .exercise-page .text-amber-100 { color: var(--ink) !important; }
@@ -182,6 +185,13 @@ a { color: inherit; }
 .profile-page button { padding: 8px 11px; border: 2px solid var(--line); color: var(--ink); background: var(--yellow); font-weight: 700; box-shadow: 3px 3px 0 var(--line); }
 .profile-page .text-emerald-200, .profile-page .text-emerald-300 { color: var(--green) !important; }
 .profile-page .text-rose-300 { color: var(--orange) !important; }
+.profile-page .session-review { border: 2px solid var(--line); background: #fffdf8; }
+.profile-page .session-review > summary { cursor: pointer; padding: 11px 12px; color: var(--ink); font-size: 12px; font-weight: 700; }
+.profile-page .session-review-content { display: grid; gap: 12px; padding: 0 12px 12px; color: var(--ink); font-size: 12px; line-height: 1.55; }
+.profile-page .session-review-content h4 { margin: 0 0 4px; color: var(--ink); font-size: 12px; font-weight: 700; }
+.profile-page .session-review-content p { margin: 3px 0; color: #5f5a50; }
+.profile-page .session-review-content ul { display: grid; gap: 5px; margin: 5px 0 0; padding-left: 18px; color: #5f5a50; list-style: disc; }
+.profile-page .session-review-note { padding-top: 8px; border-top: 1px solid var(--line); font-size: 10px; }
 
 /* Login */
 .login-page { display: grid; min-height: calc(100vh - 150px); place-items: center; }

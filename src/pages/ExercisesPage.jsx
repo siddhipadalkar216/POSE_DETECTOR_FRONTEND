@@ -258,7 +258,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
   function finishSession() {
     const session = sessionRef.current;
     sessionRef.current = null;
-    if (!session || session.sampleCount < 8) return null;
+    if (!session || session.totalFrames < 8) return null;
 
     const summary = buildSessionSummary(session);
     const token = localStorage.getItem('auth_token');
@@ -273,7 +273,11 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
   }
 
   function updateRisk(nextRisk) {
-    setRisk(previous => previous.level === nextRisk.level ? previous : nextRisk);
+    setRisk(previous => previous.level === nextRisk.level
+      && previous.eventKey === nextRisk.eventKey
+      && previous.message === nextRisk.message
+      ? previous
+      : nextRisk);
   }
 
   function stopCamera(reason = 'manual') {
@@ -287,7 +291,9 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     }
     const liveSession = sessionRef.current;
     if (liveSession?.totalFrames) {
-      setSessionScorePercent(Math.round((liveSession.scoreTotal / liveSession.totalFrames) * 100));
+      setSessionScorePercent(liveSession.sampleCount
+        ? Math.round((liveSession.scoreTotal / liveSession.sampleCount) * 100)
+        : null);
       setSessionCoveragePercent(Math.round((liveSession.sampleCount / liveSession.totalFrames) * 100));
     }
     const completedByTimer = reason === 'time';
@@ -613,7 +619,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
               if (sessionRef.current && sampleTime - lastScoreUiUpdateRef.current >= 500) {
                 const { scoreTotal, sampleCount, totalFrames } = sessionRef.current;
                 if (totalFrames) {
-                  setSessionScorePercent(Math.round((scoreTotal / totalFrames) * 100));
+                  setSessionScorePercent(sampleCount ? Math.round((scoreTotal / sampleCount) * 100) : null);
                   setSessionCoveragePercent(Math.round((sampleCount / totalFrames) * 100));
                 }
                 lastScoreUiUpdateRef.current = sampleTime;
@@ -631,19 +637,31 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
                 client_progress: evaluation.progress,
                 landmarks,
               });
-              const cue = currentRisk.level === 'elevated' ? currentRisk.message : evaluation.suggestions[0];
+              const cue = currentRisk.level !== 'low' ? currentRisk.message : evaluation.suggestions[0];
               updateSpeechGate(true, cue);
             } else {
-              recordSessionSample(sessionRef.current, { ...evaluation, detected: false }, sampleTime);
+              const unavailableSuggestions = mismatchCue
+                ? [mismatchCue]
+                : evaluation.detected && !fullBodyVisible
+                  ? ['Keep your head, hips, knees and feet in frame for this balance pose.']
+                  : evaluation.suggestions;
+              recordSessionSample(sessionRef.current, {
+                ...evaluation,
+                detected: false,
+                poseMismatch: mismatchConfirmed,
+                issueKeys: mismatchConfirmed ? ['different_exercise'] : evaluation.issueKeys,
+                suggestions: unavailableSuggestions,
+              }, sampleTime);
               if (sessionRef.current && sampleTime - lastScoreUiUpdateRef.current >= 500) {
                 const { scoreTotal, sampleCount, totalFrames } = sessionRef.current;
                 if (totalFrames) {
-                  setSessionScorePercent(Math.round((scoreTotal / totalFrames) * 100));
+                  setSessionScorePercent(sampleCount ? Math.round((scoreTotal / sampleCount) * 100) : null);
                   setSessionCoveragePercent(Math.round((sampleCount / totalFrames) * 100));
                 }
                 lastScoreUiUpdateRef.current = sampleTime;
               }
-              updateRisk(getSessionRisk(sessionRef.current));
+              const currentRisk = getSessionRisk(sessionRef.current);
+              updateRisk(currentRisk);
               smoothedScoreRef.current = null;
               setAnalysis({
                 ...evaluation,
@@ -651,16 +669,14 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
                 overall_score: evaluation.detected && !mismatchConfirmed ? evaluation.score : 0,
                 phase: 'unavailable',
                 poseMismatch: mismatchConfirmed,
-                suggestions: mismatchCue
-                  ? [mismatchCue]
-                  : evaluation.detected && !fullBodyVisible
-                  ? ['Keep your head, hips, knees and feet in frame for this balance pose.']
-                  : evaluation.suggestions,
+                suggestions: unavailableSuggestions,
                 landmarks: evaluation.detected ? landmarks : [],
               });
-              const cue = mismatchCue || (evaluation.detected && !fullBodyVisible
-                ? 'Keep your head, hips, knees and feet in frame for this balance pose.'
-                : evaluation.suggestions[0] || 'Keep your full body in view so I can coach your movement.');
+              const cue = mismatchCue || (currentRisk.level !== 'low'
+                ? currentRisk.message
+                : evaluation.detected && !fullBodyVisible
+                  ? 'Keep your head, hips, knees and feet in frame for this balance pose.'
+                  : evaluation.suggestions[0] || 'Keep your full body in view so I can coach your movement.');
               updateSpeechGate(true, cue);
             }
           } catch {
@@ -854,6 +870,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
           ttsConfigured={ttsConfigured}
           language={language}
           sessionScorePercent={sessionScorePercent}
+          onStopSession={stopCamera}
           onToggleVoice={toggleVoice}
         />
       </div>
@@ -875,6 +892,7 @@ function CoachPanel({
   ttsConfigured,
   language,
   sessionScorePercent,
+  onStopSession,
   onToggleVoice,
 }) {
   const score = Number.isFinite(sessionScorePercent)
@@ -923,7 +941,7 @@ function CoachPanel({
             <div className="mt-1 h-1.5 w-32 overflow-hidden rounded-full bg-neutral-700">
               <div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: `${score ?? 0}%` }} />
             </div>
-            <div className="mt-1 max-w-36 text-[10px]">Average across live frames; missed pose frames lower the score.</div>
+            <div className="mt-1 max-w-36 text-[10px]">Average across recognized exercise frames. Pose tracking is measured separately.</div>
           </div>
         </div>
 
@@ -974,14 +992,23 @@ function CoachPanel({
             </div>
           )}
 
-          <div className={`risk-card ${risk.level} ${riskStyle}`}>
+          <div className={`risk-card ${risk.level} ${riskStyle}`} role="status" aria-live="polite">
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-medium">{translateCoachText(risk.label, language)}</span>
               <span className="text-[10px] uppercase tracking-wider opacity-75">{translateCoachText(risk.level, language)}</span>
             </div>
-              <p className="mt-1 text-xs leading-relaxed opacity-80">{translateCoachText(risk.message, language)}</p>
+            <p className="mt-1 text-xs leading-relaxed opacity-80">{translateCoachText(risk.message, language)}</p>
+            <details className="risk-next-step mt-2">
+              <summary>Why this alert? Show next steps</summary>
+              <p className="mt-2 text-xs leading-relaxed">{translateCoachText(risk.action, language)}</p>
+            </details>
+            {running && risk.level === 'elevated' && (
+              <button className="risk-stop-button mt-2" onClick={() => onStopSession()}>
+                Stop and save this session
+              </button>
+            )}
             <p className="risk-disclaimer mt-2 text-[10px] leading-relaxed opacity-60">
-              Repeated form issues may raise strain or injury risk. This camera estimate is not a medical diagnosis; stop if you feel pain.
+              Camera-estimated form patterns are not a medical diagnosis or a prediction of injury. Stop if you feel pain, dizziness, or unusual discomfort.
             </p>
           </div>
         </div>

@@ -32,7 +32,38 @@ export function createSessionMetrics(exerciseId, exerciseName) {
     angleRanges: {},
     issueTotals: {},
     issueStreaks: {},
+    unavailableFrames: 0,
+    unavailableMs: 0,
+    unavailableReasonTotals: {},
+    riskEvents: [],
+    lastRiskEvent: null,
   };
+}
+
+function recordRiskEvent(session, risk, timestamp) {
+  if (!risk || risk.level === 'low') return;
+  const key = `${risk.level}:${risk.eventKey || 'form_attention'}`;
+  const previous = session.lastRiskEvent;
+  if (previous && timestamp - previous.timestamp < 15000
+    && !(risk.level === 'elevated' && previous.level !== 'elevated')) return;
+
+  const existing = session.riskEvents.find(event => event.key === key);
+  if (existing) {
+    existing.occurrences += 1;
+    existing.lastSeenSeconds = Math.max(0, Math.round((timestamp - session.startedAt) / 1000));
+  } else {
+    session.riskEvents.push({
+      key,
+      level: risk.level,
+      label: risk.label,
+      message: risk.message,
+      action: risk.action,
+      firstSeenSeconds: Math.max(0, Math.round((timestamp - session.startedAt) / 1000)),
+      lastSeenSeconds: Math.max(0, Math.round((timestamp - session.startedAt) / 1000)),
+      occurrences: 1,
+    });
+  }
+  session.lastRiskEvent = { key, level: risk.level, timestamp };
 }
 
 export function recordSessionSample(session, evaluation, timestamp = Date.now()) {
@@ -44,7 +75,18 @@ export function recordSessionSample(session, evaluation, timestamp = Date.now())
   session.totalFrames = (session.totalFrames || 0) + 1;
 
   if (!evaluation.detected || !Number.isFinite(evaluation.score)) {
+    session.unavailableFrames += 1;
+    session.unavailableMs += elapsed;
+    const reasonKey = evaluation.issueKeys?.[0]
+      || (evaluation.poseMismatch ? 'different_exercise' : 'pose_not_detected');
+    const reasonLabel = evaluation.suggestions?.[0] || 'The selected movement was not detected.';
+    const reason = session.unavailableReasonTotals[reasonKey] || { label: reasonLabel, count: 0, durationMs: 0 };
+    reason.label = reasonLabel;
+    reason.count += 1;
+    reason.durationMs += elapsed;
+    session.unavailableReasonTotals[reasonKey] = reason;
     for (const streak of Object.values(session.issueStreaks)) streak.currentMs = 0;
+    recordRiskEvent(session, getSessionRisk(session), timestamp);
     return;
   }
   session.sampleCount += 1;
@@ -82,38 +124,85 @@ export function recordSessionSample(session, evaluation, timestamp = Date.now())
     }
     session.issueStreaks[key] = streak;
   }
+  recordRiskEvent(session, getSessionRisk(session), timestamp);
 }
 
 export function getSessionRisk(session) {
   if (!session) {
-    return { level: 'low', label: 'No repeated form signal', message: 'No sustained form pattern detected.' };
+    return {
+      level: 'low',
+      label: 'No repeated form signal',
+      message: 'No sustained form pattern detected.',
+      action: 'Keep the movement controlled and stay within a comfortable range.',
+    };
   }
   const leadingIssue = Object.entries(session.issueTotals || {})
     .sort((first, second) => (second[1].durationMs || 0) - (first[1].durationMs || 0))[0];
   const longestIssueMs = Math.max(0, ...Object.values(session.issueStreaks || {}).map(issue => issue.currentMs || 0));
   const repeatedIssueMs = leadingIssue?.[1]?.durationMs || 0;
   const lowFormMs = session.lowFormMs || 0;
+  const elapsedMs = Math.max(0, (session.lastSampleAt || Date.now()) - session.startedAt);
+  const trackingCoverage = session.totalFrames
+    ? (session.sampleCount || 0) / session.totalFrames
+    : 1;
+  const differentExerciseMs = session.unavailableReasonTotals?.different_exercise?.durationMs || 0;
 
   if (longestIssueMs >= 7000 || repeatedIssueMs >= 12000 || lowFormMs >= 9000) {
     return {
       level: 'elevated',
       label: 'Elevated strain-risk warning',
+      eventKey: leadingIssue?.[0] || 'persistent_form',
       message: leadingIssue
         ? 'Repeated form issue persisted: ' + (ISSUE_LABELS[leadingIssue[0]] || leadingIssue[0].replaceAll('_', ' ')) + '. Pause, reset and use a smaller comfortable range.'
         : 'Form deviations are persisting. Pause, reset and use a smaller comfortable range.',
+      action: 'Pause this set and reset your position. Use a smaller, comfortable range; stop if you feel pain, dizziness, or unusual discomfort.',
     };
   }
+
+  if (differentExerciseMs >= 2000) {
+    return {
+      level: 'watch',
+      label: 'Different exercise detected',
+      eventKey: 'different_exercise',
+      message: session.unavailableReasonTotals.different_exercise.label,
+      action: 'Switch to the detected exercise or return to the exercise you selected before continuing.',
+    };
+  }
+
+  if (elapsedMs >= 5000 && session.totalFrames >= 20 && trackingCoverage < 0.35) {
+    return {
+      level: 'watch',
+      label: 'Limited movement tracking',
+      eventKey: 'limited_tracking',
+      message: 'The camera could not track the selected movement consistently. This can happen when joints leave the frame, lighting is poor, or the view is blocked.',
+      action: 'Reposition the camera, improve the light, and keep the joints for this exercise visible. This signal does not mean you cannot do the movement.',
+    };
+  }
+
+  if (elapsedMs >= 15000 && trackingCoverage >= 0.55 && !session.movementCount) {
+    return {
+      level: 'watch',
+      label: 'No complete movement observed yet',
+      eventKey: 'no_completed_movement',
+      message: 'The camera has not observed a complete rep or hold yet.',
+      action: 'Review the reference pose and try a smaller, comfortable range or a supported variation. If movement feels painful or unsafe, stop.',
+    };
+  }
+
   if (longestIssueMs >= 3000 || repeatedIssueMs >= 5000 || lowFormMs >= 5000) {
     return {
       level: 'watch',
       label: 'Possible strain-risk warning',
+      eventKey: leadingIssue?.[0] || 'repeated_form',
       message: 'Form is drifting repeatedly. Slow down and reset your position.',
+      action: 'Pause briefly, check the reference, and return to a comfortable range before continuing.',
     };
   }
   return {
     level: 'low',
     label: 'No repeated form signal',
     message: 'No sustained form pattern detected.',
+    action: 'Keep the movement controlled and stay within a comfortable range.',
   };
 }
 
@@ -138,27 +227,82 @@ export function buildSessionSummary(session, endedAt = Date.now()) {
       durationSeconds: Math.round((issue.durationMs / 1000) * 10) / 10,
     }))
     .sort((first, second) => second.durationSeconds - first.durationSeconds);
+  const unavailableReasons = Object.entries(session.unavailableReasonTotals || {})
+    .filter(([, reason]) => reason.count > 0)
+    .map(([key, reason]) => ({
+      key,
+      label: reason.label,
+      observations: reason.count,
+      durationSeconds: Math.round((reason.durationMs / 1000) * 10) / 10,
+    }))
+    .sort((first, second) => second.durationSeconds - first.durationSeconds);
+  const durationSeconds = Math.max(0, Math.round((endedAt - session.startedAt) / 1000));
+  const trackingCoveragePercent = session.totalFrames
+    ? Math.round((session.sampleCount / session.totalFrames) * 100)
+    : 0;
+  const completedMovements = session.movementCount || 0;
+  const averageFormScore = session.sampleCount
+    ? Math.round((session.scoreTotal / session.sampleCount) * 100) / 100
+    : null;
+  let review;
+  if (durationSeconds >= 5 && trackingCoveragePercent < 40) {
+    review = {
+      kind: 'limited_tracking',
+      title: 'The selected movement was not tracked consistently',
+      message: 'The camera missed much of the session. This is often caused by framing, lighting, or blocked joints, so it cannot tell whether the movement itself was difficult.',
+      action: 'For the next session, set the camera farther back, improve lighting, and keep the required joints in view.',
+    };
+  } else if (durationSeconds >= 10 && completedMovements === 0) {
+    review = {
+      kind: 'no_completed_movement',
+      title: 'No complete rep or hold was observed',
+      message: 'The camera saw enough of the session but did not recognize a complete movement cycle. This may reflect setup, movement range, camera angle, or the exercise counter thresholds.',
+      action: 'Review the reference and try a smaller, comfortable range or a supported variation. Stop if you feel pain or unusual discomfort.',
+    };
+  } else if (risk.level !== 'low') {
+    review = {
+      kind: 'form_attention',
+      title: risk.label,
+      message: risk.message,
+      action: risk.action,
+    };
+  } else if (formIssues.length) {
+    review = {
+      kind: 'form_cues',
+      title: 'Form cues were recorded',
+      message: 'Review the repeated cues below and use them to guide your next session.',
+      action: 'Move within a comfortable range and use support if needed.',
+    };
+  } else {
+    review = {
+      kind: 'clear',
+      title: 'No repeated issue was flagged',
+      message: 'The camera did not find a sustained form signal during this session.',
+      action: 'Keep progressing gradually and stop if you feel pain or unusual discomfort.',
+    };
+  }
 
   return {
     schemaVersion: 1,
     exerciseName: session.exerciseName,
-    durationSeconds: Math.max(0, Math.round((endedAt - session.startedAt) / 1000)),
+    durationSeconds,
     validSamples: session.sampleCount,
     analyzedFrames: session.totalFrames || 0,
-    trackingCoveragePercent: session.totalFrames
-      ? Math.round((session.sampleCount / session.totalFrames) * 100)
-      : 0,
-    completedMovements: session.movementCount || 0,
+    unavailableFrames: session.unavailableFrames || 0,
+    unavailableReasons,
+    trackingCoveragePercent,
+    completedMovements,
     movementLabel: session.movementLabel || 'reps',
-    averageFormScore: session.totalFrames
-      ? Math.round((session.scoreTotal / session.totalFrames) * 100) / 100
-      : null,
+    averageFormScore,
     rangeOfMotion: angleRanges,
     formIssues,
+    review,
+    riskEvents: [...(session.riskEvents || [])],
     risk: {
       level: risk.level,
       label: risk.label,
       message: risk.message,
+      action: risk.action,
     },
   };
 }
