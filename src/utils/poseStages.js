@@ -234,6 +234,26 @@ export function evaluatePose(exerciseName, landmarks = [], options = {}) {
   return noPose('Live coaching is not configured for this exercise yet.', metrics.confidence);
 }
 
+export function findAlternateExercise(selectedExerciseName, exerciseNames = [], landmarks = [], options = {}, selectedEvaluation = null) {
+  const selectedKey = (selectedExerciseName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!selectedKey || !Array.isArray(exerciseNames) || !landmarks?.length) return null;
+
+  let bestMatch = null;
+  for (const candidateName of exerciseNames) {
+    const candidateKey = (candidateName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!candidateKey || candidateKey === selectedKey) continue;
+    const candidate = evaluatePose(candidateName, landmarks, options);
+    if (!candidate.detected || candidate.confidence < 0.55) continue;
+    if (!bestMatch || candidate.score > bestMatch.score) {
+      bestMatch = { name: candidateName, score: candidate.score };
+    }
+  }
+
+  const selectedScore = selectedEvaluation?.detected ? selectedEvaluation.score : 0;
+  if (!bestMatch || bestMatch.score < 0.84 || bestMatch.score - selectedScore < 0.2) return null;
+  return bestMatch.name;
+}
+
 function evaluateSquat(metrics, isChair) {
   const { kneeAverage, leftKnee, rightKnee, torsoTilt } = metrics;
   if (!Number.isFinite(kneeAverage)) {

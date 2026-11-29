@@ -155,6 +155,21 @@ export default function ProfilePage() {
                   </div>
 
                   <div className="flex flex-wrap gap-2 text-xs text-neutral-400">
+                    {Number.isFinite(summary.completedMovements) && (
+                      <span className="rounded-full bg-neutral-800 px-2.5 py-1">
+                        {summary.completedMovements} {summary.movementLabel || 'reps'}
+                      </span>
+                    )}
+                    {Number.isFinite(summary.durationSeconds) && (
+                      <span className="rounded-full bg-neutral-800 px-2.5 py-1">
+                        {Math.floor(summary.durationSeconds / 60)}:{String(summary.durationSeconds % 60).padStart(2, '0')} session
+                      </span>
+                    )}
+                    {Number.isFinite(summary.trackingCoveragePercent) && (
+                      <span className="rounded-full bg-neutral-800 px-2.5 py-1">
+                        Pose tracked {summary.trackingCoveragePercent}%
+                      </span>
+                    )}
                     {kneeRange && <span className="rounded-full bg-neutral-800 px-2.5 py-1">Knee range {kneeRange}</span>}
                     {elbowRange && <span className="rounded-full bg-neutral-800 px-2.5 py-1">Elbow range {elbowRange}</span>}
                     {shoulderRange && <span className="rounded-full bg-neutral-800 px-2.5 py-1">Shoulder reach {shoulderRange}</span>}

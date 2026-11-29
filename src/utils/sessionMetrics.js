@@ -24,7 +24,10 @@ export function createSessionMetrics(exerciseId, exerciseName) {
     startedAt: Date.now(),
     lastSampleAt: null,
     sampleCount: 0,
+    totalFrames: 0,
     scoreTotal: 0,
+    movementCount: 0,
+    movementLabel: 'reps',
     lowFormMs: 0,
     angleRanges: {},
     issueTotals: {},
@@ -38,6 +41,7 @@ export function recordSessionSample(session, evaluation, timestamp = Date.now())
     ? 0
     : clamp(timestamp - session.lastSampleAt, 0, 2000);
   session.lastSampleAt = timestamp;
+  session.totalFrames = (session.totalFrames || 0) + 1;
 
   if (!evaluation.detected || !Number.isFinite(evaluation.score)) {
     for (const streak of Object.values(session.issueStreaks)) streak.currentMs = 0;
@@ -140,8 +144,14 @@ export function buildSessionSummary(session, endedAt = Date.now()) {
     exerciseName: session.exerciseName,
     durationSeconds: Math.max(0, Math.round((endedAt - session.startedAt) / 1000)),
     validSamples: session.sampleCount,
-    averageFormScore: session.sampleCount
-      ? Math.round((session.scoreTotal / session.sampleCount) * 100) / 100
+    analyzedFrames: session.totalFrames || 0,
+    trackingCoveragePercent: session.totalFrames
+      ? Math.round((session.sampleCount / session.totalFrames) * 100)
+      : 0,
+    completedMovements: session.movementCount || 0,
+    movementLabel: session.movementLabel || 'reps',
+    averageFormScore: session.totalFrames
+      ? Math.round((session.scoreTotal / session.totalFrames) * 100) / 100
       : null,
     rangeOfMotion: angleRanges,
     formIssues,

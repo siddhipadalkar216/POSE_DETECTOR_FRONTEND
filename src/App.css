@@ -117,7 +117,16 @@ a { color: inherit; }
 .exercise-page .camera-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 13px; padding: 15px; border-top: 2px solid var(--line); }
 .exercise-page .camera-controls > div { max-width: 460px; color: #5f5a50 !important; line-height: 1.5; }
 .exercise-page .camera-controls button, .exercise-page .camera-stage button { min-height: 43px; padding: 9px 14px; border: 3px solid var(--line); border-radius: 0 !important; color: var(--ink) !important; background: var(--yellow) !important; box-shadow: 4px 4px 0 var(--line); font-size: 12px; font-weight: 700; }
+.exercise-page .camera-controls button:disabled { cursor: wait; opacity: .62; }
+.exercise-page .camera-stage button:disabled { cursor: not-allowed; opacity: .62; }
 .exercise-page .camera-stage > div:has(> button) { background: #171717aa !important; }
+.exercise-page .session-meter { display: grid; gap: 10px; padding: 13px 15px; border-top: 2px solid var(--line); background: #fffdf8; }
+.exercise-page .session-meter-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.exercise-page .session-meter-row > div { display: grid; gap: 3px; }
+.exercise-page .session-meter-row span { color: #5f5a50; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.exercise-page .session-meter-row strong { color: var(--ink); font-size: 16px; }
+.exercise-page .session-meter-track { height: 8px; overflow: hidden; border: 1px solid var(--line); background: #ede8dd; }
+.exercise-page .session-meter-fill { height: 100%; background: var(--green); transition: width .2s linear; }
 .exercise-page .coach-reference { position: relative; aspect-ratio: 16 / 9; background: var(--cyan) !important; }
 .exercise-page .coach-reference img { width: 100%; height: 100%; object-fit: contain; }
 .exercise-page .score-card { position: absolute; top: 12px; right: 12px; min-width: 140px; padding: 10px; border: 2px solid var(--line); color: var(--ink) !important; background: var(--yellow) !important; box-shadow: 3px 3px 0 var(--line); }

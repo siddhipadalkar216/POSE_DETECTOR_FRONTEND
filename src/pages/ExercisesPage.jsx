@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createLog, fetchExercises, getTtsStatus } from '../services/api';
 import CanvasOverlay from '../components/CanvasOverlay';
-import { evaluatePose } from '../utils/poseStages';
+import { evaluatePose, findAlternateExercise } from '../utils/poseStages';
 import {
   buildSessionSummary,
   createSessionMetrics,
@@ -15,11 +15,14 @@ import {
   translateCoachText,
 } from '../utils/language';
 import { cancelCoachSpeech, getInstalledSpeechVoices, isCoachSpeechActive, speakCoachText, unlockCoachAudio } from '../utils/speech';
+import { createExerciseCounter, getCounterLabel, updateExerciseCounter } from '../utils/repetitions';
 
 const POSE_INTERVAL_MS = 100;
 const MODEL_WASM_VERSION = '0.10.22-rc.20250304';
 const SMOOTH_ALPHA = 0.35;
 const FULL_BODY_LANDMARKS = [0, 11, 12, 23, 24, 25, 26, 27, 28];
+const MIN_SESSION_SECONDS = 10;
+const MAX_SESSION_SECONDS = 3600;
 const EXERCISE_REFERENCES = {
   warrior: 'https://tse2.mm.bing.net/th/id/OIP.UME09AOxLsE6SNsBMT05cgHaEK?pid=Api&P=0&h=180',
   tree: 'https://bod-blog-assets.prod.cd.beachbodyondemand.com/bod-blog/wp-content/uploads/2024/04/30135217/tree-pose-960.png',
@@ -28,6 +31,43 @@ const EXERCISE_REFERENCES = {
   lunge: 'https://beyogi.com/wp-content/uploads/2015/03/Low-Lunge-Pose-Anjaneyasana.png',
   pushup: 'https://as2.ftcdn.net/v2/jpg/01/11/89/51/1000_F_111895122_s77Gn99UZqsc3XPwjJDVC8VhnE61id5R.jpg',
 };
+
+function cameraConstraints(facingMode, exact = false) {
+  return {
+    facingMode: exact ? { exact: facingMode } : { ideal: facingMode },
+    width: { ideal: 1280 },
+    height: { ideal: 720 },
+    frameRate: { ideal: 30, max: 30 },
+  };
+}
+
+async function openInitialCameraStream(facingMode) {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: cameraConstraints(facingMode, true),
+      audio: false,
+    });
+  } catch (error) {
+    if (!['OverconstrainedError', 'ConstraintNotSatisfiedError', 'NotFoundError'].includes(error?.name)) throw error;
+    return navigator.mediaDevices.getUserMedia({
+      video: cameraConstraints(facingMode),
+      audio: false,
+    });
+  }
+}
+
+function getStreamFacingMode(stream, fallback = 'environment') {
+  const actualMode = stream?.getVideoTracks?.()[0]?.getSettings?.().facingMode;
+  return actualMode === 'user' || actualMode === 'environment' ? actualMode : fallback;
+}
+
+function formatDuration(seconds) {
+  const safeSeconds = Math.max(0, Math.floor(seconds || 0));
+  if (safeSeconds < 60) return `${safeSeconds}s`;
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainder = String(safeSeconds % 60).padStart(2, '0');
+  return `${minutes}:${remainder}`;
+}
 
 function hasFullBodyPose(landmarks) {
   return Array.isArray(landmarks)
@@ -56,6 +96,15 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
   const [selectedExerciseId, setSelectedExerciseId] = useState('');
   const [analysis, setAnalysis] = useState(null);
   const [running, setRunning] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [cameraSwitching, setCameraSwitching] = useState(false);
+  const [cameraFacingMode, setCameraFacingMode] = useState('environment');
+  const [durationSeconds, setDurationSeconds] = useState(40);
+  const [remainingSeconds, setRemainingSeconds] = useState(40);
+  const [timeProgress, setTimeProgress] = useState(0);
+  const [sessionScorePercent, setSessionScorePercent] = useState(null);
+  const [sessionCoveragePercent, setSessionCoveragePercent] = useState(null);
+  const [repCount, setRepCount] = useState(0);
   const [cameraError, setCameraError] = useState('');
   const [modelStatus, setModelStatus] = useState('Choose an exercise, then start your camera.');
   const [exercises, setExercises] = useState([]);
@@ -72,14 +121,21 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
   const landmarkerRef = useRef(null);
   const sessionRef = useRef(null);
   const startInProgressRef = useRef(false);
+  const cameraSwitchInProgressRef = useRef(false);
+  const cameraFacingModeRef = useRef('environment');
   const voiceEnabledRef = useRef(true);
   const cameraStartVersionRef = useRef(0);
   const lastSpokenRef = useRef({ text: '', timestamp: 0 });
   const smoothedScoreRef = useRef(null);
   const speechGateRef = useRef(false);
-  const posingFramesRef = useRef(0);
-  const speechDropoutFramesRef = useRef(0);
   const latestCueRef = useRef('');
+  const counterRef = useRef(createExerciseCounter());
+  const latestRepCountRef = useRef(0);
+  const alternateExerciseRef = useRef({ name: '', frames: 0 });
+  const sessionDurationMsRef = useRef(0);
+  const sessionStartedAtRef = useRef(0);
+  const lastScoreUiUpdateRef = useRef(0);
+  const stopCameraRef = useRef(null);
 
   voiceEnabledRef.current = voiceEnabled;
 
@@ -161,15 +217,12 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     const wasActive = speechGateRef.current;
     if (!active) {
       speechGateRef.current = false;
-      posingFramesRef.current = 0;
-      speechDropoutFramesRef.current = 0;
       latestCueRef.current = '';
       if (wasActive) cancelCoachSpeech();
       return;
     }
 
     speechGateRef.current = true;
-    speechDropoutFramesRef.current = 0;
     if (cue) latestCueRef.current = cue;
     if (cue) speakCoach(cue, !wasActive);
   }, [speakCoach]);
@@ -182,8 +235,16 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     setAnalysis(null);
     setRisk(getSessionRisk(null));
     smoothedScoreRef.current = null;
-    updateSpeechGate(false);
-  }, [selectedExerciseId, updateSpeechGate]);
+    counterRef.current = createExerciseCounter();
+    latestRepCountRef.current = 0;
+    setRepCount(0);
+    setSessionScorePercent(null);
+    setSessionCoveragePercent(null);
+    setTimeProgress(0);
+    speechGateRef.current = false;
+    latestCueRef.current = '';
+    cancelCoachSpeech();
+  }, [selectedExerciseId]);
 
   const previousLanguageRef = useRef(language);
   useEffect(() => {
@@ -215,9 +276,26 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     setRisk(previous => previous.level === nextRisk.level ? previous : nextRisk);
   }
 
-  function stopCamera() {
+  function stopCamera(reason = 'manual') {
+    const endedAt = Date.now();
+    const elapsedMs = sessionStartedAtRef.current
+      ? Math.min(endedAt - sessionStartedAtRef.current, sessionDurationMsRef.current)
+      : 0;
+    if (sessionDurationMsRef.current > 0) {
+      setTimeProgress(Math.min(100, Math.round((elapsedMs / sessionDurationMsRef.current) * 100)));
+      setRemainingSeconds(Math.max(0, Math.ceil((sessionDurationMsRef.current - elapsedMs) / 1000)));
+    }
+    const liveSession = sessionRef.current;
+    if (liveSession?.totalFrames) {
+      setSessionScorePercent(Math.round((liveSession.scoreTotal / liveSession.totalFrames) * 100));
+      setSessionCoveragePercent(Math.round((liveSession.sampleCount / liveSession.totalFrames) * 100));
+    }
+    const completedByTimer = reason === 'time';
     cameraStartVersionRef.current += 1;
     startInProgressRef.current = false;
+    cameraSwitchInProgressRef.current = false;
+    setCameraStarting(false);
+    setCameraSwitching(false);
     updateSpeechGate(false);
     const savePromise = finishSession();
     cancelCoachSpeech();
@@ -234,18 +312,25 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     }
     cancelAnimationFrame(rafRef.current);
     setRunning(false);
+    sessionStartedAtRef.current = 0;
     if (savePromise) {
       setModelStatus('Saving your movement summary...');
       savePromise.then(saved => {
         if (streamRef.current) return;
         setModelStatus(saved
-          ? 'Session summary saved to Profile history.'
+          ? completedByTimer
+            ? 'Time limit reached. Session summary saved to Profile history.'
+            : 'Session summary saved to Profile history.'
           : 'Session ended, but the summary could not be saved. Check the server connection.');
       });
     } else {
-      setModelStatus('Session stopped. Keep your full body visible for a movement summary next time.');
+      setModelStatus(completedByTimer
+        ? 'Time limit reached. Keep your full body visible longer to save a movement summary.'
+        : 'Session stopped. Keep your full body visible for a movement summary next time.');
     }
   }
+
+  stopCameraRef.current = stopCamera;
 
   useEffect(() => () => {
     cameraStartVersionRef.current += 1;
@@ -260,17 +345,24 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     cancelAnimationFrame(rafRef.current);
   }, []);
 
-  async function startCamera() {
+  async function startCamera(requestedFacingMode = cameraFacingModeRef.current) {
     unlockCoachAudio();
     if (running || startInProgressRef.current) return;
     if (!selectedExerciseId) {
       setCameraError('Choose an exercise before starting your session.');
       return;
     }
+    if (!Number.isFinite(durationSeconds)
+      || durationSeconds < MIN_SESSION_SECONDS
+      || durationSeconds > MAX_SESSION_SECONDS) {
+      setCameraError(`Choose a session time from ${MIN_SESSION_SECONDS} to ${MAX_SESSION_SECONDS} seconds.`);
+      return;
+    }
 
     const startVersion = cameraStartVersionRef.current + 1;
     cameraStartVersionRef.current = startVersion;
     startInProgressRef.current = true;
+    setCameraStarting(true);
     try {
       setCameraError('');
       setModelStatus('Starting camera and loading the on-device pose model...');
@@ -279,20 +371,15 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
         throw new Error('Camera access is unavailable in this browser.');
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'user' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          frameRate: { ideal: 30, max: 30 },
-        },
-        audio: false,
-      });
+      const stream = await openInitialCameraStream(requestedFacingMode);
       if (startVersion !== cameraStartVersionRef.current) {
         stream.getTracks().forEach(track => track.stop());
         return;
       }
       streamRef.current = stream;
+      const actualFacingMode = getStreamFacingMode(stream, requestedFacingMode);
+      cameraFacingModeRef.current = actualFacingMode;
+      setCameraFacingMode(actualFacingMode);
       const video = videoRef.current;
       if (!video) {
         stream.getTracks().forEach(track => track.stop());
@@ -333,12 +420,25 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
         /^\d+$/.test(selectedExerciseId) ? Number(selectedExerciseId) : null,
         exercise?.name || 'Exercise',
       );
+      sessionRef.current.movementLabel = getCounterLabel(exercise?.name || '');
+      sessionDurationMsRef.current = durationSeconds * 1000;
+      sessionStartedAtRef.current = Date.now();
+      lastScoreUiUpdateRef.current = 0;
+      counterRef.current = createExerciseCounter(exercise?.name || '');
+      latestRepCountRef.current = 0;
+      alternateExerciseRef.current = { name: '', frames: 0 };
+      setRepCount(0);
+      setSessionScorePercent(null);
+      setSessionCoveragePercent(null);
+      setRemainingSeconds(durationSeconds);
+      setTimeProgress(0);
       lastPoseRef.current = 0;
       smoothedScoreRef.current = null;
-      posingFramesRef.current = 0;
-      speechDropoutFramesRef.current = 0;
       setRisk(getSessionRisk(null));
-      setModelStatus('On-device MediaPipe full model is ready.');
+      setModelStatus('Live pose coaching is on. Move naturally; I will cue the selected exercise.');
+      setSpeechMessage('');
+      lastSpokenRef.current = { text: '', timestamp: 0 };
+      updateSpeechGate(true);
       setRunning(true);
     } catch (error) {
       if (startVersion !== cameraStartVersionRef.current) return;
@@ -356,9 +456,89 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
       }
       sessionRef.current = null;
     } finally {
-      if (startVersion === cameraStartVersionRef.current) startInProgressRef.current = false;
+      if (startVersion === cameraStartVersionRef.current) {
+        startInProgressRef.current = false;
+        setCameraStarting(false);
+      }
     }
   }
+
+  async function switchCamera() {
+    if (!running || cameraSwitchInProgressRef.current || !streamRef.current) return;
+    cameraSwitchInProgressRef.current = true;
+    setCameraSwitching(true);
+    setCameraError('');
+    const previousMode = cameraFacingModeRef.current;
+    const nextMode = previousMode === 'environment' ? 'user' : 'environment';
+    const currentStream = streamRef.current;
+    const video = videoRef.current;
+
+    currentStream.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    if (video) video.srcObject = null;
+
+    try {
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        video: cameraConstraints(nextMode, true),
+        audio: false,
+      });
+      if (!video) {
+        nextStream.getTracks().forEach(track => track.stop());
+        throw new Error('The camera preview is unavailable.');
+      }
+      streamRef.current = nextStream;
+      video.srcObject = nextStream;
+      await video.play();
+      const actualFacingMode = getStreamFacingMode(nextStream, nextMode);
+      cameraFacingModeRef.current = actualFacingMode;
+      setCameraFacingMode(actualFacingMode);
+      setModelStatus(actualFacingMode === 'environment'
+        ? 'Using the back camera. Keep the exercise area in view.'
+        : 'Using the front camera. Keep your full body in view.');
+    } catch (error) {
+      const failedStream = streamRef.current;
+      if (failedStream) failedStream.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+      if (video) video.srcObject = null;
+      try {
+        const restoredStream = await navigator.mediaDevices.getUserMedia({
+          video: cameraConstraints(previousMode),
+          audio: false,
+        });
+        if (!video) throw new Error('The camera preview is unavailable.');
+        streamRef.current = restoredStream;
+        video.srcObject = restoredStream;
+        await video.play();
+        const restoredMode = getStreamFacingMode(restoredStream, previousMode);
+        cameraFacingModeRef.current = restoredMode;
+        setCameraFacingMode(restoredMode);
+        setCameraError(`Could not switch cameras. Continuing with the ${restoredMode === 'environment' ? 'back' : 'front'} camera.`);
+      } catch {
+        setCameraError(error?.message || 'Could not open the selected camera.');
+        stopCamera();
+      }
+    } finally {
+      cameraSwitchInProgressRef.current = false;
+      setCameraSwitching(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!running) return undefined;
+    const tick = () => {
+      const durationMs = sessionDurationMsRef.current;
+      const startedAt = sessionStartedAtRef.current;
+      if (!durationMs || !startedAt) return;
+      const elapsedMs = Math.min(Date.now() - startedAt, durationMs);
+      const remainingMs = Math.max(0, durationMs - elapsedMs);
+      setRemainingSeconds(Math.ceil(remainingMs / 1000));
+      setTimeProgress(Math.min(100, Math.round((elapsedMs / durationMs) * 100)));
+      if (remainingMs <= 0) stopCameraRef.current?.('time');
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [running]);
 
   function handleExerciseChange(event) {
     if (running || startInProgressRef.current) stopCamera();
@@ -396,14 +576,48 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
               aspectRatio: video.videoWidth / video.videoHeight,
             });
             const fullBodyVisible = hasFullBodyPose(landmarks);
-            const poseUsable = isPoseUsable(exerciseName, landmarks, evaluation);
-            const posing = poseUsable;
-            posingFramesRef.current = posing ? posingFramesRef.current + 1 : 0;
-            speechDropoutFramesRef.current = posing ? 0 : speechDropoutFramesRef.current + 1;
-            const speechReady = posing && posingFramesRef.current >= 5;
+            const alternateExercise = findAlternateExercise(
+              exerciseName,
+              exercises.map(item => item.name),
+              landmarks,
+              { aspectRatio: video.videoWidth / video.videoHeight },
+              evaluation,
+            );
+            if (alternateExercise) {
+              alternateExerciseRef.current = alternateExerciseRef.current.name === alternateExercise
+                ? { name: alternateExercise, frames: alternateExerciseRef.current.frames + 1 }
+                : { name: alternateExercise, frames: 1 };
+            } else {
+              alternateExerciseRef.current = { name: '', frames: 0 };
+            }
+            const mismatchConfirmed = alternateExerciseRef.current.frames >= 5;
+            const mismatchCue = mismatchConfirmed
+              ? `This looks like ${alternateExerciseRef.current.name}, not the selected ${exerciseName}. Switch the exercise or return to ${exerciseName}.`
+              : '';
+            const poseUsable = isPoseUsable(exerciseName, landmarks, evaluation) && !mismatchConfirmed;
+            const sampleTime = Date.now();
+            counterRef.current = updateExerciseCounter(
+              exerciseName,
+              poseUsable ? evaluation : { ...evaluation, detected: false },
+              counterRef.current,
+              sampleTime,
+            );
+            if (counterRef.current.count !== latestRepCountRef.current) {
+              latestRepCountRef.current = counterRef.current.count;
+              if (sessionRef.current) sessionRef.current.movementCount = counterRef.current.count;
+              setRepCount(counterRef.current.count);
+            }
 
             if (poseUsable) {
-              recordSessionSample(sessionRef.current, evaluation, Date.now());
+              recordSessionSample(sessionRef.current, evaluation, sampleTime);
+              if (sessionRef.current && sampleTime - lastScoreUiUpdateRef.current >= 500) {
+                const { scoreTotal, sampleCount, totalFrames } = sessionRef.current;
+                if (totalFrames) {
+                  setSessionScorePercent(Math.round((scoreTotal / totalFrames) * 100));
+                  setSessionCoveragePercent(Math.round((sampleCount / totalFrames) * 100));
+                }
+                lastScoreUiUpdateRef.current = sampleTime;
+              }
               const previousScore = smoothedScoreRef.current;
               smoothedScoreRef.current = previousScore == null
                 ? evaluation.score
@@ -418,26 +632,39 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
                 landmarks,
               });
               const cue = currentRisk.level === 'elevated' ? currentRisk.message : evaluation.suggestions[0];
-              if (speechReady) updateSpeechGate(true, cue);
-              else if (!posing) updateSpeechGate(false);
+              updateSpeechGate(true, cue);
             } else {
-              recordSessionSample(sessionRef.current, { ...evaluation, detected: false }, Date.now());
+              recordSessionSample(sessionRef.current, { ...evaluation, detected: false }, sampleTime);
+              if (sessionRef.current && sampleTime - lastScoreUiUpdateRef.current >= 500) {
+                const { scoreTotal, sampleCount, totalFrames } = sessionRef.current;
+                if (totalFrames) {
+                  setSessionScorePercent(Math.round((scoreTotal / totalFrames) * 100));
+                  setSessionCoveragePercent(Math.round((sampleCount / totalFrames) * 100));
+                }
+                lastScoreUiUpdateRef.current = sampleTime;
+              }
               updateRisk(getSessionRisk(sessionRef.current));
-              if (speechDropoutFramesRef.current >= 5) smoothedScoreRef.current = null;
+              smoothedScoreRef.current = null;
               setAnalysis({
                 ...evaluation,
                 detected: false,
-                overall_score: 0,
+                overall_score: evaluation.detected && !mismatchConfirmed ? evaluation.score : 0,
                 phase: 'unavailable',
-                suggestions: evaluation.detected && !fullBodyVisible
+                poseMismatch: mismatchConfirmed,
+                suggestions: mismatchCue
+                  ? [mismatchCue]
+                  : evaluation.detected && !fullBodyVisible
                   ? ['Keep your head, hips, knees and feet in frame for this balance pose.']
                   : evaluation.suggestions,
-                landmarks: [],
+                landmarks: evaluation.detected ? landmarks : [],
               });
-              if (speechDropoutFramesRef.current >= 8) updateSpeechGate(false);
+              const cue = mismatchCue || (evaluation.detected && !fullBodyVisible
+                ? 'Keep your head, hips, knees and feet in frame for this balance pose.'
+                : evaluation.suggestions[0] || 'Keep your full body in view so I can coach your movement.');
+              updateSpeechGate(true, cue);
             }
           } catch {
-            updateSpeechGate(false);
+            updateSpeechGate(true, 'Pose tracking paused briefly. Keep your full body in view and adjust the camera.');
             setModelStatus('Pose tracking paused briefly. Keep your full body in view.');
           }
         }
@@ -508,6 +735,28 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
             <option value="male">Male</option>
           </select>
         </label>
+        <label className="block text-sm text-neutral-300">
+          <span className="mb-1 block">Time limit (seconds)</span>
+          <input
+            className="neo-input"
+            type="number"
+            min={MIN_SESSION_SECONDS}
+            max={MAX_SESSION_SECONDS}
+            step="1"
+            value={durationSeconds}
+            disabled={running || cameraStarting}
+            onChange={event => {
+              const value = event.target.value === '' ? '' : Number(event.target.value);
+              setDurationSeconds(value);
+              if (!running && Number.isFinite(value)) {
+                setRemainingSeconds(value);
+                setTimeProgress(0);
+              }
+            }}
+            aria-label="Session time limit in seconds"
+          />
+          <small className="text-[10px] font-normal">10–3600 seconds; 300 seconds = 5 minutes</small>
+        </label>
       </header>
 
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.9fr)]">
@@ -528,42 +777,65 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
                 score={analysis.overall_score || 0}
               />
             )}
-            {!running && (
+            {!running && !cameraStarting && (
               <div className="absolute inset-0 flex items-center justify-center bg-black/25">
                 <button
-                  onClick={startCamera}
+                  onClick={() => startCamera()}
+                  disabled={!selectedExerciseId || !Number.isFinite(durationSeconds) || durationSeconds < MIN_SESSION_SECONDS || durationSeconds > MAX_SESSION_SECONDS}
                   className="rounded-xl bg-emerald-300 px-5 py-3 text-sm font-semibold text-neutral-950 transition hover:bg-emerald-200"
                 >
-                  Start exercise
+                  Start camera
                 </button>
+              </div>
+            )}
+            {cameraStarting && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/65 px-5 text-center text-white">
+                <p className="text-sm font-semibold">Opening camera and preparing live coaching…</p>
               </div>
             )}
             {running && (
               <div className="camera-live">
-                Camera active
+                Live coaching
               </div>
             )}
           </div>
           <div className="camera-controls">
             <div className="text-xs text-neutral-400">
               <div>{modelStatus}</div>
-              <div className="mt-1">Face the camera for Warrior II and Tree Pose. Turn about 30–45° for squats and lunges so both legs stay visible; use a side view for push-ups.</div>
+              <div className="mt-1">The back camera is selected when available. Switch cameras during a session. Keep the joints needed for the selected exercise visible.</div>
             </div>
-            {running ? (
-              <button
-                onClick={stopCamera}
-                className=""
-              >
-                Stop and save
-              </button>
-            ) : (
-              <button
-                onClick={startCamera}
-                className=""
-              >
-                Start camera
-              </button>
-            )}
+            <div className="flex flex-wrap gap-3">
+              {running && (
+                <button onClick={switchCamera} disabled={cameraSwitching}>
+                  {cameraSwitching ? 'Switching…' : `Use ${cameraFacingMode === 'environment' ? 'front' : 'back'} camera`}
+                </button>
+              )}
+              {cameraStarting ? (
+                <button disabled>Starting…</button>
+              ) : running ? (
+                <button onClick={() => stopCamera()}>
+                  Stop and save
+                </button>
+              ) : (
+                <button
+                  onClick={() => startCamera()}
+                  disabled={!selectedExerciseId || !Number.isFinite(durationSeconds) || durationSeconds < MIN_SESSION_SECONDS || durationSeconds > MAX_SESSION_SECONDS}
+                >
+                  Start camera
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="session-meter">
+            <div className="session-meter-row">
+              <div><span>{running ? 'Time left' : 'Session limit'}</span><strong>{formatDuration(running ? remainingSeconds : durationSeconds)}</strong></div>
+              <div><span>{getCounterLabel(selectedExercise?.name || '')} completed</span><strong>{repCount}</strong></div>
+            <div><span>Pose tracking</span><strong>{sessionCoveragePercent == null ? '—' : `${sessionCoveragePercent}%`}</strong></div>
+              <div><span>Time progress</span><strong>{timeProgress}%</strong></div>
+            </div>
+            <div className="session-meter-track" role="progressbar" aria-label="Session time progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={timeProgress}>
+              <div className="session-meter-fill" style={{ width: `${timeProgress}%` }} />
+            </div>
           </div>
           {cameraError && <div className="px-4 pb-3 text-sm text-rose-300">{cameraError}</div>}
         </section>
@@ -581,6 +853,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
           speechMessage={speechMessage}
           ttsConfigured={ttsConfigured}
           language={language}
+          sessionScorePercent={sessionScorePercent}
           onToggleVoice={toggleVoice}
         />
       </div>
@@ -601,17 +874,23 @@ function CoachPanel({
   speechMessage,
   ttsConfigured,
   language,
+  sessionScorePercent,
   onToggleVoice,
 }) {
-  const score = Number.isFinite(analysis?.overall_score)
-    ? Math.round(Math.max(0, Math.min(1, analysis.overall_score)) * 100)
-    : 0;
+  const score = Number.isFinite(sessionScorePercent)
+    ? Math.max(0, Math.min(100, sessionScorePercent))
+    : null;
   const suggestions = (analysis?.suggestions || []).map(suggestion => translateCoachText(suggestion, language));
   const angleEntries = Object.entries(analysis?.angles || {})
     .filter(([, value]) => Number.isFinite(value))
     .slice(0, 4);
-  const formLooksAligned = Boolean(analysis?.detected && score >= 75 && !(analysis.issueKeys || []).length);
-  const formStatus = !analysis?.detected
+  const frameScore = Number.isFinite(analysis?.overall_score)
+    ? Math.round(Math.max(0, Math.min(1, analysis.overall_score)) * 100)
+    : 0;
+  const formLooksAligned = Boolean(analysis?.detected && frameScore >= 75 && !(analysis.issueKeys || []).length);
+  const formStatus = analysis?.poseMismatch
+    ? 'Different exercise detected'
+    : !analysis?.detected
     ? (running ? 'Waiting for exercise-specific landmarks' : 'Start the camera to assess your form')
     : formLooksAligned ? 'Within the target range' : 'Form correction needed';
   const riskStyle = risk.level === 'elevated'
@@ -636,14 +915,15 @@ function CoachPanel({
             </div>
           )}
           <div className="score-card">
-            <div className="text-xs font-medium text-neutral-300">Form score</div>
+            <div className="text-xs font-medium text-neutral-300">Session form average</div>
             <div className="mt-1 flex items-baseline gap-1">
-              <span className="text-2xl font-semibold text-white">{score}</span>
+              <span className="text-2xl font-semibold text-white">{score == null ? '—' : score}</span>
               <span className="text-xs text-neutral-400">/ 100</span>
             </div>
             <div className="mt-1 h-1.5 w-32 overflow-hidden rounded-full bg-neutral-700">
-              <div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: score + '%' }} />
+              <div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: `${score ?? 0}%` }} />
             </div>
+            <div className="mt-1 max-w-36 text-[10px]">Average across live frames; missed pose frames lower the score.</div>
           </div>
         </div>
 
