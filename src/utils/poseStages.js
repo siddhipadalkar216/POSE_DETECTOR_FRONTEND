@@ -64,10 +64,15 @@ function getMeasurements(landmarks, aspectRatio) {
   const shoulders = center(leftShoulder, rightShoulder);
   const hips = center(leftHip, rightHip);
   const ankles = center(leftAnkle, rightAnkle);
-
-  const torsoTilt = shoulders && hips
-    ? (Math.atan2(Math.abs(hips.x - shoulders.x), Math.abs(hips.y - shoulders.y)) * 180) / Math.PI
-    : null;
+  const torsoTilts = [
+    leftShoulder && leftHip ? (Math.atan2(Math.abs(leftHip.x - leftShoulder.x), Math.abs(leftHip.y - leftShoulder.y)) * 180) / Math.PI : null,
+    rightShoulder && rightHip ? (Math.atan2(Math.abs(rightHip.x - rightShoulder.x), Math.abs(rightHip.y - rightShoulder.y)) * 180) / Math.PI : null,
+  ];
+  const torsoTilt = Number.isFinite(mean(torsoTilts))
+    ? mean(torsoTilts)
+    : shoulders && hips
+      ? (Math.atan2(Math.abs(hips.x - shoulders.x), Math.abs(hips.y - shoulders.y)) * 180) / Math.PI
+      : null;
   const shoulderSpan = leftShoulder && rightShoulder ? Math.abs(leftShoulder.x - rightShoulder.x) : null;
   const hipSpan = leftHip && rightHip ? Math.abs(leftHip.x - rightHip.x) : null;
   const armOffsets = [
@@ -84,8 +89,30 @@ function getMeasurements(landmarks, aspectRatio) {
 
   const leftShoulderFlexion = angleAt(landmarks, [23, 11, 15], aspectRatio);
   const rightShoulderFlexion = angleAt(landmarks, [24, 12, 16], aspectRatio);
-  const plankLine = angle(shoulders, hips, ankles);
+  // A push-up is normally viewed from the side, where one shoulder/hip/ankle
+  // chain can be occluded. Score the visible body lines independently.
+  const plankLine = mean([
+    angleAt(landmarks, [11, 23, 27], aspectRatio),
+    angleAt(landmarks, [12, 24, 28], aspectRatio),
+  ]);
+  const bodyInclination = shoulders && ankles
+    ? (Math.atan2(Math.abs(ankles.y - shoulders.y), Math.abs(ankles.x - shoulders.x) || 0.001) * 180) / Math.PI
+    : mean([
+      leftShoulder && leftAnkle ? (Math.atan2(Math.abs(leftAnkle.y - leftShoulder.y), Math.abs(leftAnkle.x - leftShoulder.x) || 0.001) * 180) / Math.PI : null,
+      rightShoulder && rightAnkle ? (Math.atan2(Math.abs(rightAnkle.y - rightShoulder.y), Math.abs(rightAnkle.x - rightShoulder.x) || 0.001) * 180) / Math.PI : null,
+    ]);
   const raisedAnkleDiff = leftAnkle && rightAnkle ? Math.abs(leftAnkle.y - rightAnkle.y) : null;
+  const nose = point(landmarks, 0, aspectRatio);
+  const leftWrist = point(landmarks, 15, aspectRatio);
+  const rightWrist = point(landmarks, 16, aspectRatio);
+  const wristPairVisible = Boolean(leftWrist && rightWrist);
+  const wristHeight = wristPairVisible ? mean([leftWrist.y, rightWrist.y]) : null;
+  const shoulderHeight = shoulders?.y ?? mean([leftShoulder?.y, rightShoulder?.y]);
+  const hipHeight = hips?.y ?? mean([leftHip?.y, rightHip?.y]);
+  const handsOverhead = Number.isFinite(wristHeight) && Number.isFinite(shoulderHeight)
+    && wristHeight < shoulderHeight - 0.06;
+  const handsAtChest = Number.isFinite(wristHeight) && Number.isFinite(shoulderHeight) && Number.isFinite(hipHeight)
+    && wristHeight > shoulderHeight - 0.05 && wristHeight < hipHeight - 0.05;
 
   const angles = {};
   const entries = {
@@ -101,6 +128,7 @@ function getMeasurements(landmarks, aspectRatio) {
     shoulder_flexion_left: leftShoulderFlexion,
     shoulder_flexion_right: rightShoulderFlexion,
     plank_line: plankLine,
+    body_inclination: bodyInclination,
   };
   Object.entries(entries).forEach(([key, value]) => {
     if (Number.isFinite(value)) angles[key] = Math.round(value * 10) / 10;
@@ -136,11 +164,16 @@ function getMeasurements(landmarks, aspectRatio) {
     leftShoulderFlexion,
     rightShoulderFlexion,
     plankLine,
+    bodyInclination,
+    handsOverhead,
+    handsAtChest,
+    wristPairVisible,
+    noseVisible: Boolean(nose),
     raisedAnkleDiff,
     leftAnkle,
     rightAnkle,
     confidence,
-    hasTorso: REQUIRED_TORSO_LANDMARKS.every(index => visibleLandmark(landmarks, index)),
+    hasTorso: Boolean((leftShoulder && leftHip) || (rightShoulder && rightHip)),
   };
 }
 
@@ -188,7 +221,7 @@ export function evaluatePose(exerciseName, landmarks = [], options = {}) {
   }
 
   const metrics = getMeasurements(landmarks, aspectRatio);
-  if (!metrics.hasTorso) {
+  if (!metrics.hasTorso || metrics.confidence < 0.35) {
     return noPose('Move into clear light and keep both shoulders and hips visible.', metrics.confidence);
   }
 
@@ -208,17 +241,19 @@ function evaluateSquat(metrics, isChair) {
   }
 
   const kneeDifference = Number.isFinite(leftKnee) && Number.isFinite(rightKnee) ? Math.abs(leftKnee - rightKnee) : 0;
+  const hasBothKnees = Number.isFinite(leftKnee) && Number.isFinite(rightKnee);
   const standing = kneeAverage > 155;
   const bottom = kneeAverage <= 115;
-  const phase = standing ? 'standing' : bottom ? 'depth' : 'lowering';
+  const phase = standing ? 'setup' : bottom ? 'depth' : 'lowering';
   const stage = standing ? 1 : bottom ? 3 : 2;
-  const depthScore = standing ? 1 : scoreAtTarget(kneeAverage, isChair ? 100 : 95, 22);
-  const symmetryScore = Number.isFinite(leftKnee) && Number.isFinite(rightKnee)
+  const depthScore = scoreAtTarget(kneeAverage, isChair ? 100 : 95, 15);
+  const symmetryScore = hasBothKnees
     ? scoreAtTarget(kneeDifference, 0, 18)
-    : 0.72;
-  const torsoScore = scoreAtTarget(torsoTilt, 10, 22);
+    : 0.65;
+  const torsoScore = scoreAtTarget(torsoTilt, 10, 16);
+  const armScore = metrics.handsOverhead || metrics.handsAtChest ? 1 : 0.25;
   const score = isChair
-    ? depthScore * 0.7 + torsoScore * 0.3
+    ? depthScore * 0.6 + torsoScore * 0.25 + armScore * 0.15
     : depthScore * 0.6 + symmetryScore * 0.25 + torsoScore * 0.15;
 
   const issueKeys = [];
@@ -226,14 +261,15 @@ function evaluateSquat(metrics, isChair) {
   if (isChair && kneeAverage > 125) {
     issueKeys.push('knee_depth');
     suggestions.push('Bend your knees and sit your hips back to a comfortable chair-pose depth.');
-  } else if (!standing && !bottom && kneeAverage > 125) {
+  } else if (!standing && !bottom && kneeAverage > 115) {
+    issueKeys.push('shallow_depth');
     suggestions.push('Lower your hips gradually while keeping your balance.');
   }
-  if (kneeDifference > 28) {
+  if (hasBothKnees && kneeDifference > 22) {
     issueKeys.push('knee_asymmetry');
     suggestions.push('Even out the bend between your left and right knees.');
   }
-  if (torsoTilt > 40) {
+  if (torsoTilt > 32) {
     issueKeys.push('torso_lean');
     suggestions.push('Keep your chest lifted and your back comfortable.');
   }
@@ -241,8 +277,15 @@ function evaluateSquat(metrics, isChair) {
     issueKeys.push('deep_knee_bend');
     suggestions.push('Ease out of the deep bend and choose a comfortable depth.');
   }
+  if (isChair && !metrics.handsOverhead && !metrics.handsAtChest) {
+    issueKeys.push('chair_arm_position');
+    suggestions.push('Raise both arms beside your ears, or bring your palms together at your chest.');
+  }
   if (!isChair && standing && !issueKeys.length) {
     suggestions.push('Start by sending your hips back and bending your knees.');
+  }
+  if (isChair && standing && !suggestions.includes('Bend your knees and sit your hips back to a comfortable chair-pose depth.')) {
+    suggestions.unshift('Bend your knees and sit your hips back to a comfortable chair-pose depth.');
   }
   if (!suggestions.length) suggestions.push('Good control. Keep your knees tracking over your feet.');
 
@@ -276,11 +319,11 @@ function evaluateLunge(metrics) {
   const suggestions = [];
 
   if (standing) suggestions.push('Step into a lunge, then lower only as far as you can stay balanced.');
-  if (!standing && frontKnee > 125) {
+  if (!standing && frontKnee > 115) {
     issueKeys.push('front_knee_depth');
     suggestions.push('Bend the front knee a little more while keeping the front foot planted.');
   }
-  if (backKnee < 135) {
+  if (backKnee < 145) {
     issueKeys.push('rear_leg_bend');
     suggestions.push('Lengthen the stance and keep the rear leg comfortably extended.');
   }
@@ -288,7 +331,7 @@ function evaluateLunge(metrics) {
     issueKeys.push('deep_front_knee_bend');
     suggestions.push('Reduce the depth and keep the front knee comfortable.');
   }
-  if (torsoTilt > 35) {
+  if (torsoTilt > 30) {
     issueKeys.push('torso_lean');
     suggestions.push('Bring your torso back over your hips.');
   }
@@ -413,14 +456,21 @@ function evaluatePushup(metrics) {
 
   const atTop = elbow >= 150;
   const atBottom = elbow <= 115;
-  const phase = atTop ? 'top' : atBottom ? 'bottom' : 'lowering';
+  const horizontalBody = Number.isFinite(metrics.bodyInclination) && metrics.bodyInclination <= 45;
+  const phase = !horizontalBody ? 'setup' : atTop ? 'top' : atBottom ? 'bottom' : 'lowering';
   const stage = atTop ? 1 : atBottom ? 3 : 2;
   const elbowScore = atTop ? 1 : scoreAtTarget(elbow, 100, 24);
   const bodyLineScore = scoreAtTarget(metrics.plankLine, 180, 18);
-  const score = elbowScore * 0.55 + bodyLineScore * 0.45;
+  const horizontalScore = horizontalBody ? scoreAtTarget(metrics.bodyInclination, 12, 35) : 0;
+  const alignedScore = elbowScore * 0.45 + bodyLineScore * 0.35 + horizontalScore * 0.2;
+  const score = horizontalBody ? alignedScore : Math.min(0.4, alignedScore);
   const issueKeys = [];
   const suggestions = [];
 
+  if (!horizontalBody) {
+    issueKeys.push('pushup_body_orientation');
+    suggestions.push('Set your body in a straight, horizontal plank for a push-up.');
+  }
   if (!atTop && !atBottom && elbow > 125) {
     suggestions.push('Lower your chest gradually while keeping your body in one line.');
   }

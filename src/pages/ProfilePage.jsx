@@ -76,7 +76,8 @@ export default function ProfilePage() {
           </label>
           <label className="text-sm text-neutral-300">
             <span className="mb-1 block">Email</span>
-            <input type="email" name="email" value={profile.email || ''} onChange={handleChange} className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm" />
+            <input type="email" name="email" value={profile.email || ''} readOnly className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm" aria-describedby="email-verification-note" />
+            <span id="email-verification-note" className="text-xs text-neutral-500">Email is locked to the verified sign-in address.</span>
           </label>
           <label className="text-sm text-neutral-300">
             <span className="mb-1 block">Height (cm)</span>

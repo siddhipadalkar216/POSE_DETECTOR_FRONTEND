@@ -2,22 +2,35 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 // Auth
-export async function registerUser({ username, password, email, name }) {
-  const res = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password, email, name }),
+async function authRequest(path, payload) {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error('Register failed');
-  return res.json();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || 'Authentication request failed.');
+  return data;
+}
+
+export async function registerUser({ username, password, email, name }) {
+  return authRequest('/api/v1/auth/register', { username, password, email, name });
+}
+
+export async function verifyRegistrationOtp({ email, code }) {
+  return authRequest('/api/v1/auth/register/verify-otp', { email, code });
 }
 
 export async function loginUser({ username, password }) {
-  const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
-  });
-  if (!res.ok) throw new Error('Login failed');
-  return res.json();
+  return authRequest('/api/v1/auth/login', { username, password });
+}
+
+export async function requestPasswordReset({ email }) {
+  return authRequest('/api/v1/auth/password/forgot', { email });
+}
+
+export async function resetPassword({ email, code, password }) {
+  return authRequest('/api/v1/auth/password/reset', { email, code, password });
 }
 
 export async function getProfile(token) {

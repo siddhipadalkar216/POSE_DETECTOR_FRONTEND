@@ -43,15 +43,13 @@ function hasFullBodyPose(landmarks) {
     });
 }
 
-function hasStartedExercisePose(exerciseName, evaluation) {
-  if (!evaluation?.detected) return false;
+function isPoseUsable(exerciseName, landmarks, evaluation) {
+  if (!evaluation?.detected || evaluation.confidence < 0.35) return false;
   const name = (exerciseName || '').toLowerCase();
-  if (name.includes('squat') || name.includes('chair') || name.includes('lunge')) {
-    return ['lowering', 'depth'].includes(evaluation.phase);
-  }
-  if (name.includes('warrior') || name.includes('tree')) return evaluation.phase === 'hold';
-  if (name.includes('push')) return ['top', 'bottom', 'lowering'].includes(evaluation.phase);
-  return false;
+  // Keep the stricter whole-body gate for the static balance poses. Other
+  // evaluators already verify the joints they need (knees, elbows, plank line).
+  if (name.includes('warrior') || name.includes('tree')) return hasFullBodyPose(landmarks);
+  return true;
 }
 
 export default function ExercisesPage({ language = 'en', onLanguageChange = () => {}, voiceStyle = 'female', onVoiceStyleChange = () => {} }) {
@@ -80,6 +78,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
   const smoothedScoreRef = useRef(null);
   const speechGateRef = useRef(false);
   const posingFramesRef = useRef(0);
+  const speechDropoutFramesRef = useRef(0);
   const latestCueRef = useRef('');
 
   voiceEnabledRef.current = voiceEnabled;
@@ -136,7 +135,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     getTtsStatus()
       .then(status => {
         if (active) setTtsConfigured(Boolean(
-          status?.configured && (status?.provider === 'Sarvam Bulbul v3' || status?.reachable),
+          status?.configured && (status?.mode === 'sarvam' || status?.reachable),
         ));
       })
       .catch(() => { if (active) setTtsConfigured(false); });
@@ -163,12 +162,14 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     if (!active) {
       speechGateRef.current = false;
       posingFramesRef.current = 0;
+      speechDropoutFramesRef.current = 0;
       latestCueRef.current = '';
       if (wasActive) cancelCoachSpeech();
       return;
     }
 
     speechGateRef.current = true;
+    speechDropoutFramesRef.current = 0;
     if (cue) latestCueRef.current = cue;
     if (cue) speakCoach(cue, !wasActive);
   }, [speakCoach]);
@@ -334,6 +335,8 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
       );
       lastPoseRef.current = 0;
       smoothedScoreRef.current = null;
+      posingFramesRef.current = 0;
+      speechDropoutFramesRef.current = 0;
       setRisk(getSessionRisk(null));
       setModelStatus('On-device MediaPipe full model is ready.');
       setRunning(true);
@@ -393,11 +396,13 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
               aspectRatio: video.videoWidth / video.videoHeight,
             });
             const fullBodyVisible = hasFullBodyPose(landmarks);
-            const posing = fullBodyVisible && hasStartedExercisePose(exerciseName, evaluation);
+            const poseUsable = isPoseUsable(exerciseName, landmarks, evaluation);
+            const posing = poseUsable;
             posingFramesRef.current = posing ? posingFramesRef.current + 1 : 0;
+            speechDropoutFramesRef.current = posing ? 0 : speechDropoutFramesRef.current + 1;
             const speechReady = posing && posingFramesRef.current >= 5;
 
-            if (evaluation.detected && fullBodyVisible) {
+            if (poseUsable) {
               recordSessionSample(sessionRef.current, evaluation, Date.now());
               const previousScore = smoothedScoreRef.current;
               smoothedScoreRef.current = previousScore == null
@@ -418,17 +423,18 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
             } else {
               recordSessionSample(sessionRef.current, { ...evaluation, detected: false }, Date.now());
               updateRisk(getSessionRisk(sessionRef.current));
+              if (speechDropoutFramesRef.current >= 5) smoothedScoreRef.current = null;
               setAnalysis({
                 ...evaluation,
                 detected: false,
                 overall_score: 0,
                 phase: 'unavailable',
-                suggestions: fullBodyVisible
-                  ? evaluation.suggestions
-                  : ['No full body pose detected. Step back until your head, hips, knees and feet are in frame.'],
-                landmarks: fullBodyVisible ? landmarks : [],
+                suggestions: evaluation.detected && !fullBodyVisible
+                  ? ['Keep your head, hips, knees and feet in frame for this balance pose.']
+                  : evaluation.suggestions,
+                landmarks: [],
               });
-              updateSpeechGate(false);
+              if (speechDropoutFramesRef.current >= 8) updateSpeechGate(false);
             }
           } catch {
             updateSpeechGate(false);
@@ -541,7 +547,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
           <div className="camera-controls">
             <div className="text-xs text-neutral-400">
               <div>{modelStatus}</div>
-              <div className="mt-1">Face the camera for Warrior II and Tree Pose; turn sideways for squats, lunges and push-ups.</div>
+              <div className="mt-1">Face the camera for Warrior II and Tree Pose. Turn about 30–45° for squats and lunges so both legs stay visible; use a side view for push-ups.</div>
             </div>
             {running ? (
               <button
@@ -604,6 +610,10 @@ function CoachPanel({
   const angleEntries = Object.entries(analysis?.angles || {})
     .filter(([, value]) => Number.isFinite(value))
     .slice(0, 4);
+  const formLooksAligned = Boolean(analysis?.detected && score >= 75 && !(analysis.issueKeys || []).length);
+  const formStatus = !analysis?.detected
+    ? (running ? 'Waiting for exercise-specific landmarks' : 'Start the camera to assess your form')
+    : formLooksAligned ? 'Within the target range' : 'Form correction needed';
   const riskStyle = risk.level === 'elevated'
     ? 'border-rose-500/40 bg-rose-950/35 text-rose-100'
     : risk.level === 'watch'
@@ -642,6 +652,9 @@ function CoachPanel({
             <div>
               <h2 className="font-semibold text-white">Coach feedback</h2>
               <p className="mt-1 text-xs text-neutral-500">{exerciseName || 'No exercise selected'}</p>
+              <p className={`mt-1 text-xs font-semibold ${formLooksAligned ? 'text-emerald-700' : analysis?.detected ? 'text-amber-700' : 'text-neutral-500'}`} role="status">
+                {formStatus}
+              </p>
             </div>
             <button
               onClick={onToggleVoice}
