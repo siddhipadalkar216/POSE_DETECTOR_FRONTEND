@@ -5,6 +5,10 @@ const REP_COOLDOWN_MS = 700;
 
 function exerciseKey(exerciseName = '') {
   const name = exerciseName.toLowerCase();
+  if (name.includes('jumping jack')) return 'jumpingjack';
+  if (name.includes('shoulder press')) return 'shoulderpress';
+  if (name.includes('curl')) return 'curl';
+  if (name.includes('dip')) return 'dip';
   if (name.includes('push')) return 'pushup';
   if (name.includes('lunge')) return 'lunge';
   if (name.includes('chair')) return 'chair';
@@ -56,11 +60,15 @@ export function updateExerciseCounter(exerciseName, evaluation, counter, timesta
     return current;
   }
 
-  const isPushup = key === 'pushup';
-  const targetPhase = isPushup ? 'bottom' : 'depth';
-  const returnPhase = isPushup ? 'top' : 'setup';
+  const phases = {
+    pushup: { target: 'bottom', return: 'top' },
+    dip: { target: 'bottom', return: 'top' },
+    curl: { target: 'flexed', return: 'extended' },
+    shoulderpress: { target: 'overhead', return: 'bottom' },
+    jumpingjack: { target: 'open', return: 'closed' },
+  }[key] || { target: 'depth', return: 'setup' };
 
-  if (evaluation.phase === targetPhase) {
+  if (evaluation.phase === phases.target) {
     current.targetSince ??= timestamp;
     current.returnSince = null;
     if (timestamp - current.targetSince >= PHASE_DWELL_MS) current.reachedTarget = true;
@@ -68,7 +76,7 @@ export function updateExerciseCounter(exerciseName, evaluation, counter, timesta
   }
 
   current.targetSince = null;
-  if (evaluation.phase === returnPhase && current.reachedTarget) {
+  if (evaluation.phase === phases.return && current.reachedTarget) {
     current.returnSince ??= timestamp;
     const cooldownComplete = current.lastCountAt == null
       || timestamp - current.lastCountAt >= REP_COOLDOWN_MS;

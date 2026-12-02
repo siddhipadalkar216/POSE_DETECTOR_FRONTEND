@@ -3,8 +3,11 @@ import { NavLink, Routes, Route, useNavigate, Navigate, useLocation } from 'reac
 import HomePage from './pages/StudioHomePage.jsx';
 import ExercisesPage from './pages/ExercisesPage.jsx';
 import ProfilePage from './pages/ProfilePage.jsx';
+import ProgressPage from './pages/ProgressPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
+import { Button } from './components/ui/button.jsx';
+import { useTheme } from './components/theme-provider.jsx';
 import {
   getPreferredLanguage,
   getPreferredVoiceStyle,
@@ -18,12 +21,14 @@ import './App.css';
 export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { theme, setTheme } = useTheme();
   const [language, setLanguage] = useState(getPreferredLanguage);
   const [voiceStyle, setVoiceStyle] = useState(getPreferredVoiceStyle);
   const [isAuthed, setIsAuthed] = useState(() => !!localStorage.getItem('auth_token'));
   const navItems = useMemo(() => ([
     { to: '/', label: 'Home', public: true },
     { to: '/exercises', label: 'Exercise', public: false },
+    { to: '/progress', label: 'Progress', public: false },
     { to: '/profile', label: 'Profile', public: false },
     { to: '/settings', label: 'Settings', public: false },
   ]), []);
@@ -78,7 +83,7 @@ export default function App() {
                 className={({ isActive }) => `neo-nav-link ${isActive ? 'is-active' : ''}`}
                 end={item.to === '/'}
               >
-                <span className="neo-nav-icon" aria-hidden="true">{item.to === '/' ? '⌂' : item.to === '/exercises' ? '↗' : item.to === '/profile' ? '▦' : '⚙'}</span>
+                <span className="neo-nav-icon" aria-hidden="true">{item.to === '/' ? '⌂' : item.to === '/exercises' ? '↗' : item.to === '/progress' ? '▥' : item.to === '/profile' ? '▦' : '⚙'}</span>
                 {item.label}
               </NavLink>
             ))}
@@ -93,14 +98,29 @@ export default function App() {
         <main className="neo-main">
           <div className="neo-topbar">
             <span className="neo-breadcrumb">STUDIO <span>›</span> {location.pathname.replace('/', '').toUpperCase() || 'HOME'}</span>
-            <span className="neo-language-chip">VOICE · {language.toUpperCase()} / {voiceStyle.toUpperCase()}</span>
+            <div className="neo-topbar-actions">
+              <span className="neo-language-chip">VOICE · {language.toUpperCase()} / {voiceStyle.toUpperCase()}</span>
+              <Button
+                className="theme-toggle"
+                variant="outline"
+                size="sm"
+                type="button"
+                aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+                title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+                onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+              >
+                <span aria-hidden="true">{theme === 'light' ? '☾' : '☼'}</span>
+                <span className="theme-toggle-label">{theme === 'light' ? 'Dark' : 'Light'}</span>
+              </Button>
+            </div>
           </div>
           <div className="neo-content">
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/exercises" element={<Protected><ExercisesPage language={language} onLanguageChange={handleLanguageChange} voiceStyle={voiceStyle} onVoiceStyleChange={handleVoiceStyleChange} /></Protected>} />
+            <Route path="/progress" element={<Protected><ProgressPage /></Protected>} />
             <Route path="/profile" element={<Protected><ProfilePage /></Protected>} />
-            <Route path="/settings" element={<Protected><SettingsPage language={language} onLanguageChange={handleLanguageChange} voiceStyle={voiceStyle} onVoiceStyleChange={handleVoiceStyleChange} /></Protected>} />
+            <Route path="/settings" element={<Protected><SettingsPage language={language} onLanguageChange={handleLanguageChange} voiceStyle={voiceStyle} onVoiceStyleChange={handleVoiceStyleChange} theme={theme} onThemeChange={setTheme} /></Protected>} />
             <Route path="/login" element={<LoginPage />} />
           </Routes>
           </div>

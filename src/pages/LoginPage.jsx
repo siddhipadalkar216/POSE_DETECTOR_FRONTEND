@@ -7,6 +7,8 @@ import {
   resetPassword,
   verifyRegistrationOtp,
 } from '../services/api';
+import { Input } from '../components/ui/input.jsx';
+import { Button } from '../components/ui/button.jsx';
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -117,12 +119,12 @@ export default function LoginPage() {
         {mode === 'register' && step === 'details' && (
           <label className="text-sm block">
             <div className="mb-1 text-neutral-300">Name</div>
-            <input name="name" value={form.name} onChange={handleChange} className="neo-input" autoComplete="name" required />
+            <Input name="name" value={form.name} onChange={handleChange} className="neo-input" autoComplete="name" required />
           </label>
         )}
         <label className="text-sm block">
           <div className="mb-1 text-neutral-300">Email</div>
-          <input
+          <Input
             type="email"
             name="email"
             value={form.email}
@@ -137,39 +139,39 @@ export default function LoginPage() {
         {mode === 'login' && (
           <label className="text-sm block">
             <div className="mb-1 text-neutral-300">Password</div>
-            <input type="password" name="password" value={form.password} onChange={handleChange} className="neo-input" autoComplete="current-password" required />
+            <Input type="password" name="password" value={form.password} onChange={handleChange} className="neo-input" autoComplete="current-password" required />
           </label>
         )}
         {mode === 'register' && step === 'details' && (
           <label className="text-sm block">
             <div className="mb-1 text-neutral-300">Password</div>
-            <input type="password" name="password" value={form.password} onChange={handleChange} className="neo-input" autoComplete="new-password" minLength={8} required />
+            <Input type="password" name="password" value={form.password} onChange={handleChange} className="neo-input" autoComplete="new-password" minLength={8} required />
           </label>
         )}
         {mode === 'register' && isOtpStep && (
           <label className="text-sm block">
             <div className="mb-1 text-neutral-300">Email verification code</div>
-            <input name="code" value={form.code} onChange={handleChange} className="neo-input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="6-digit code" required />
+            <Input name="code" value={form.code} onChange={handleChange} className="neo-input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="6-digit code" required />
           </label>
         )}
         {mode === 'forgot' && isOtpStep && (
           <>
             <label className="text-sm block">
               <div className="mb-1 text-neutral-300">Reset code</div>
-              <input name="code" value={form.code} onChange={handleChange} className="neo-input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="6-digit code" required />
+              <Input name="code" value={form.code} onChange={handleChange} className="neo-input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="6-digit code" required />
             </label>
             <label className="text-sm block">
               <div className="mb-1 text-neutral-300">New password</div>
-              <input type="password" name="newPassword" value={form.newPassword} onChange={handleChange} className="neo-input" autoComplete="new-password" minLength={8} required />
+              <Input type="password" name="newPassword" value={form.newPassword} onChange={handleChange} className="neo-input" autoComplete="new-password" minLength={8} required />
             </label>
           </>
         )}
 
         {message && <p className="text-sm text-emerald-700" role="status">{message}</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
-        <button type="submit" className="neo-button neo-button-lime login-submit" disabled={busy}>
+        <Button type="submit" className="neo-button neo-button-lime login-submit" disabled={busy}>
           {submitLabel} <span>↗</span>
-        </button>
+        </Button>
         {isOtpStep && (
           <div className="login-switch">
             <button type="button" onClick={resendCode} disabled={busy}>Resend code</button>

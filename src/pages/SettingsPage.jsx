@@ -2,8 +2,11 @@ import { useEffect, useState } from 'react';
 import { getTtsStatus } from '../services/api';
 import { findSpeechVoice, LANGUAGE_OPTIONS, translateCoachText } from '../utils/language';
 import { cancelCoachSpeech, getInstalledSpeechVoices, speakCoachText, unlockCoachAudio } from '../utils/speech';
+import { Button } from '../components/ui/button.jsx';
+import { Card } from '../components/ui/card.jsx';
+import { Label } from '../components/ui/label.jsx';
 
-export default function SettingsPage({ language, onLanguageChange, voiceStyle, onVoiceStyleChange }) {
+export default function SettingsPage({ language, onLanguageChange, voiceStyle, onVoiceStyleChange, theme, onThemeChange }) {
   const [tts, setTts] = useState({ configured: false, loading: true });
   const [voices, setVoices] = useState(getInstalledSpeechVoices);
   const [previewMessage, setPreviewMessage] = useState('');
@@ -52,10 +55,26 @@ export default function SettingsPage({ language, onLanguageChange, voiceStyle, o
       <header className="page-heading">
         <p className="eyebrow">MAKE IT YOURS · 01</p>
         <h1>Settings</h1>
-        <p>Choose the voice you want to hear during a workout. These preferences are saved on this device.</p>
+        <p>Choose the appearance and voice feedback you want during a workout. These preferences are saved on this device.</p>
       </header>
 
-      <section className="neo-card settings-card">
+      <Card as="section" className="neo-card settings-card appearance-card" aria-labelledby="appearance-title">
+        <div className="settings-card-heading">
+          <span className="settings-icon" aria-hidden="true">◐</span>
+          <div><p className="eyebrow">APPEARANCE</p><h2 id="appearance-title">Color theme</h2></div>
+        </div>
+        <p className="appearance-description">Choose the light or dark look for this device. Your choice is saved automatically.</p>
+        <div className="theme-choice-group" role="group" aria-label="Choose color theme">
+          <Button type="button" variant={theme === 'light' ? 'default' : 'outline'} aria-pressed={theme === 'light'} onClick={() => onThemeChange('light')}>
+            <span aria-hidden="true">☼</span> Light
+          </Button>
+          <Button type="button" variant={theme === 'dark' ? 'default' : 'outline'} aria-pressed={theme === 'dark'} onClick={() => onThemeChange('dark')}>
+            <span aria-hidden="true">☾</span> Dark
+          </Button>
+        </div>
+      </Card>
+
+      <Card as="section" className="neo-card settings-card">
         <div className="settings-card-heading">
           <span className="settings-icon">♫</span>
           <div><p className="eyebrow">VOICE COACH</p><h2>Spoken feedback</h2></div>
@@ -66,21 +85,21 @@ export default function SettingsPage({ language, onLanguageChange, voiceStyle, o
         </div>
 
         <div className="settings-controls">
-          <label className="neo-field">
+          <Label className="neo-field">
             <span>Spoken language</span>
             <select value={language} onChange={event => onLanguageChange(event.target.value)}>
               {LANGUAGE_OPTIONS.map(option => <option key={option.code} value={option.code}>{option.label}</option>)}
             </select>
             <small>Feedback is spoken in the selected language.</small>
-          </label>
-          <label className="neo-field">
+          </Label>
+          <Label className="neo-field">
             <span>Voice style</span>
             <select value={voiceStyle} onChange={event => onVoiceStyleChange(event.target.value)}>
               <option value="female">Female voice</option>
               <option value="male">Male voice</option>
             </select>
             <small>Choose a voice profile for the selected language.</small>
-          </label>
+          </Label>
         </div>
 
         <div className="voice-status-box">
@@ -100,12 +119,12 @@ export default function SettingsPage({ language, onLanguageChange, voiceStyle, o
         </div>
 
         <div className="settings-action-row">
-          <button className="neo-button neo-button-lime" onClick={previewVoice} disabled={previewing || (!tts.configured && !localVoiceAvailable)}>
+          <Button className="neo-button neo-button-lime" onClick={previewVoice} disabled={previewing || (!tts.configured && !localVoiceAvailable)}>
             {previewing ? 'Preparing sample…' : '▶  Preview selected voice'}
-          </button>
+          </Button>
           <span className="preview-message" role="status">{previewMessage}</span>
         </div>
-      </section>
+      </Card>
 
       <aside className="neo-note">
         <strong>Voice setup for deployment</strong>

@@ -28,9 +28,28 @@ const EXERCISE_REFERENCES = {
   tree: 'https://bod-blog-assets.prod.cd.beachbodyondemand.com/bod-blog/wp-content/uploads/2024/04/30135217/tree-pose-960.png',
   chair: 'https://i.pinimg.com/originals/96/9d/bf/969dbfeedc6dc79234bf56acacf59650.jpg',
   squat: 'https://musculation-nutrition.fr/wp-content/uploads/2021/04/position-squat.jpeg',
-  lunge: 'https://beyogi.com/wp-content/uploads/2015/03/Low-Lunge-Pose-Anjaneyasana.png',
+  lunge: '/exercises/lunges.avif',
   pushup: 'https://as2.ftcdn.net/v2/jpg/01/11/89/51/1000_F_111895122_s77Gn99UZqsc3XPwjJDVC8VhnE61id5R.jpg',
+  jumpingJacks: '/exercises/jumping-jacks.jpg',
+  dumbbellCurls: '/exercises/dumbbell-curls.jpg',
+  shoulderPress: '/exercises/dumbbell-shoulder-press.jpg',
+  dips: '/exercises/dips.webp',
 };
+
+function getExerciseReferenceImage(exerciseName = '') {
+  const name = exerciseName.toLowerCase();
+  if (name.includes('jumping jack')) return EXERCISE_REFERENCES.jumpingJacks;
+  if (name.includes('curl') && name.includes('dumbbell')) return EXERCISE_REFERENCES.dumbbellCurls;
+  if (name.includes('shoulder press')) return EXERCISE_REFERENCES.shoulderPress;
+  if (name.includes('dip')) return EXERCISE_REFERENCES.dips;
+  if (name.includes('lunge')) return EXERCISE_REFERENCES.lunge;
+  if (name.includes('warrior')) return EXERCISE_REFERENCES.warrior;
+  if (name.includes('tree')) return EXERCISE_REFERENCES.tree;
+  if (name.includes('chair')) return EXERCISE_REFERENCES.chair;
+  if (name.includes('squat')) return EXERCISE_REFERENCES.squat;
+  if (name.includes('push')) return EXERCISE_REFERENCES.pushup;
+  return '';
+}
 
 function cameraConstraints(facingMode, exact = false) {
   return {
@@ -90,6 +109,16 @@ function isPoseUsable(exerciseName, landmarks, evaluation) {
   // evaluators already verify the joints they need (knees, elbows, plank line).
   if (name.includes('warrior') || name.includes('tree')) return hasFullBodyPose(landmarks);
   return true;
+}
+
+function isFatBurningExercise(exercise) {
+  const category = exercise?.metadata_json?.category;
+  const name = (exercise?.name || '').toLowerCase();
+  return category === 'fat-burning'
+    || name.includes('dumbbell')
+    || name.includes('jumping jack')
+    || name.includes('lunge')
+    || name.includes('dip');
 }
 
 export default function ExercisesPage({ language = 'en', onLanguageChange = () => {}, voiceStyle = 'female', onVoiceStyleChange = () => {} }) {
@@ -696,15 +725,9 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
   }, [running, selectedExerciseId, exercises, language, voiceStyle, ttsConfigured, availableVoices, updateSpeechGate]);
 
   const selectedExercise = exercises.find(item => String(item.id) === String(selectedExerciseId));
+  const fatBurningExercises = exercises.filter(isFatBurningExercise);
   const selectedName = (selectedExercise?.name || '').toLowerCase();
-  const referenceKey = selectedName.includes('warrior') ? 'warrior'
-    : selectedName.includes('tree') ? 'tree'
-      : selectedName.includes('chair') ? 'chair'
-        : selectedName.includes('squat') ? 'squat'
-          : selectedName.includes('lunge') ? 'lunge'
-            : selectedName.includes('push') ? 'pushup'
-              : '';
-  const referenceImage = EXERCISE_REFERENCES[referenceKey] || '';
+  const referenceImage = getExerciseReferenceImage(selectedName);
   return (
     <div className="neo-page exercise-page">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -774,6 +797,44 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
           <small className="text-[10px] font-normal">10–3600 seconds; 300 seconds = 5 minutes</small>
         </label>
       </header>
+
+      {fatBurningExercises.length > 0 && (
+        <section className="fat-burning-section" aria-labelledby="fat-burning-title">
+          <div className="fat-burning-heading">
+            <div>
+              <p className="eyebrow">CARDIO & STRENGTH</p>
+              <h2 id="fat-burning-title">Fat-burning workouts</h2>
+              <p>Choose a movement for live form coaching and camera-counted reps.</p>
+            </div>
+            <span className="fat-burning-badge">REP TRACKING</span>
+          </div>
+          <div className="fat-burning-grid">
+            {fatBurningExercises.map(exercise => {
+              const exerciseImage = getExerciseReferenceImage(exercise.name);
+              return (
+                <button
+                  key={exercise.id}
+                  type="button"
+                  className={`fat-burning-card ${String(exercise.id) === String(selectedExerciseId) ? 'is-selected' : ''}`}
+                  onClick={() => setSelectedExerciseId(String(exercise.id))}
+                  disabled={running || cameraStarting}
+                  aria-pressed={String(exercise.id) === String(selectedExerciseId)}
+                >
+                  {exerciseImage && <img className="fat-burning-image" src={exerciseImage} alt="" loading="lazy" />}
+                  <span className="fat-burning-card-title">{exercise.name}</span>
+                  <span className="fat-burning-card-equipment">
+                    {exercise.metadata_json?.equipment === 'none' ? 'No equipment' : exercise.metadata_json?.equipment || 'Bodyweight'}
+                  </span>
+                  <span className="fat-burning-card-action">
+                    {String(exercise.id) === String(selectedExerciseId) ? 'Selected' : 'Select workout'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="fat-burning-note">Camera rep counts follow visible joint movement; the camera cannot verify that dumbbells are being held.</p>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.9fr)]">
         <section className="overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-900">
@@ -924,7 +985,7 @@ function CoachPanel({
           {referenceImage ? (
             <img
               src={referenceImage}
-              alt="Exercise reference pose"
+              alt={exerciseName ? `${exerciseName} reference pose` : 'Exercise reference pose'}
               className="h-full w-full object-contain"
             />
           ) : (

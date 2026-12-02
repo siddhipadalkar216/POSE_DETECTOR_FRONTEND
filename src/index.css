@@ -1,3 +1,26 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:is([data-theme=dark] *));
+
+@theme inline {
+  --color-background: var(--paper);
+  --color-foreground: var(--ink);
+  --color-card: var(--card);
+  --color-card-foreground: var(--ink);
+  --color-primary: var(--yellow);
+  --color-primary-foreground: var(--accent-ink);
+  --color-secondary: var(--cyan);
+  --color-secondary-foreground: var(--accent-ink);
+  --color-muted: var(--surface-muted);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--purple);
+  --color-accent-foreground: var(--accent-ink);
+  --color-destructive: var(--orange);
+  --color-border: var(--line);
+  --color-input: var(--line);
+  --color-ring: var(--royal-blue);
+  --font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --radius: 0rem;
+}
+
 /* animations removed — static UI per request */

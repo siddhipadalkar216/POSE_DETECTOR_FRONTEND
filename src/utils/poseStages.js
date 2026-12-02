@@ -227,6 +227,10 @@ export function evaluatePose(exerciseName, landmarks = [], options = {}) {
 
   if (name.includes('tree')) return evaluateTree(landmarks, metrics, aspectRatio);
   if (name.includes('warrior')) return evaluateWarrior(landmarks, metrics, aspectRatio);
+  if (name.includes('jumping jack') || name.includes('jumping-jack')) return evaluateJumpingJack(metrics);
+  if (name.includes('shoulder press')) return evaluateShoulderPress(metrics);
+  if (name.includes('curl')) return evaluateDumbbellCurl(metrics);
+  if (name.includes('dip')) return evaluateDip(metrics);
   if (name.includes('lunge')) return evaluateLunge(metrics);
   if (name.includes('squat') || name.includes('chair')) return evaluateSquat(metrics, name.includes('chair'));
   if (name.includes('push')) return evaluatePushup(metrics);
@@ -512,6 +516,165 @@ function evaluatePushup(metrics) {
     stage,
     totalStages: 3,
     progress: stage / 3,
+    score,
+    phase,
+    issueKeys,
+    suggestions,
+  });
+}
+
+function evaluateDumbbellCurl(metrics) {
+  const elbow = metrics.elbowAverage;
+  if (!Number.isFinite(elbow)) {
+    return noPose('Face partly sideways and keep at least one shoulder, elbow, and wrist visible.', metrics.confidence);
+  }
+
+  const flexed = elbow <= 70;
+  const extended = elbow >= 145;
+  const phase = flexed ? 'flexed' : extended ? 'extended' : 'curling';
+  const elbowDifference = Number.isFinite(metrics.leftElbow) && Number.isFinite(metrics.rightElbow)
+    ? Math.abs(metrics.leftElbow - metrics.rightElbow)
+    : 0;
+  const score = flexed
+    ? scoreAtTarget(elbow, 55, 25)
+    : extended
+      ? scoreAtTarget(elbow, 165, 25)
+      : 0.58;
+  const issueKeys = [];
+  const suggestions = [];
+
+  if (metrics.torsoTilt > 28) {
+    issueKeys.push('torso_lean');
+    suggestions.push('Stand tall and avoid swinging your torso to lift the weights.');
+  }
+  if (elbowDifference > 38) {
+    issueKeys.push('arm_alignment');
+    suggestions.push('Curl both arms with a more even range.');
+  }
+  if (!suggestions.length) {
+    suggestions.push(extended
+      ? 'Keep your elbows near your sides, then curl the weights with control.'
+      : 'Lower the weights slowly and keep your torso steady.');
+  }
+
+  return result('dumbbell_curl', metrics, {
+    stage: extended ? 1 : flexed ? 3 : 2,
+    totalStages: 3,
+    progress: extended ? 1 / 3 : flexed ? 1 : 2 / 3,
+    score,
+    phase,
+    issueKeys,
+    suggestions,
+  });
+}
+
+function evaluateShoulderPress(metrics) {
+  const elbow = metrics.elbowAverage;
+  if (!Number.isFinite(elbow) || !metrics.wristPairVisible) {
+    return noPose('Keep both elbows and wrists visible while pressing overhead.', metrics.confidence);
+  }
+
+  const overhead = metrics.handsOverhead && elbow >= 135;
+  const bottom = metrics.handsAtChest && elbow <= 125;
+  const phase = overhead ? 'overhead' : bottom ? 'bottom' : 'pressing';
+  const score = overhead
+    ? scoreAtTarget(elbow, 165, 25)
+    : bottom
+      ? scoreAtTarget(elbow, 95, 35)
+      : 0.58;
+  const issueKeys = [];
+  const suggestions = [];
+
+  if (metrics.torsoTilt > 28) {
+    issueKeys.push('torso_lean');
+    suggestions.push('Brace your middle and avoid leaning back as you press.');
+  }
+  if (metrics.handsOverhead && elbow < 125) {
+    issueKeys.push('arm_alignment');
+    suggestions.push('Press upward until your arms are comfortably extended.');
+  }
+  if (!suggestions.length) {
+    suggestions.push(bottom
+      ? 'Press the weights overhead while keeping your ribs stacked over your hips.'
+      : 'Lower the weights with control to shoulder level.');
+  }
+
+  return result('dumbbell_shoulder_press', metrics, {
+    stage: bottom ? 1 : overhead ? 3 : 2,
+    totalStages: 3,
+    progress: bottom ? 1 / 3 : overhead ? 1 : 2 / 3,
+    score,
+    phase,
+    issueKeys,
+    suggestions,
+  });
+}
+
+function evaluateJumpingJack(metrics) {
+  if (!metrics.wristPairVisible || !metrics.leftAnkle || !metrics.rightAnkle || !metrics.shoulderSpan) {
+    return noPose('Face the camera and keep both hands, shoulders, and feet in frame for jumping jacks.', metrics.confidence);
+  }
+
+  const footSpan = Math.abs(metrics.leftAnkle.x - metrics.rightAnkle.x);
+  const stanceRatio = footSpan / Math.max(metrics.shoulderSpan, 0.05);
+  const open = metrics.handsOverhead && stanceRatio >= 1.35;
+  const closed = !metrics.handsOverhead && stanceRatio <= 1.2;
+  const phase = open ? 'open' : closed ? 'closed' : 'moving';
+  const armScore = metrics.handsOverhead ? 1 : 0.55;
+  const stanceScore = open
+    ? scoreAtTarget(stanceRatio, 1.65, 0.45)
+    : closed
+      ? scoreAtTarget(stanceRatio, 0.9, 0.45)
+      : 0.58;
+  const score = phase === 'moving' ? 0.58 : armScore * 0.5 + stanceScore * 0.5;
+  const suggestion = open
+    ? 'Land softly with your feet apart and arms overhead.'
+    : closed
+      ? 'Jump out as you raise your arms, then return with control.'
+      : 'Move your arms and feet together through the full jumping-jack range.';
+
+  return result('jumping_jacks', metrics, {
+    stage: closed ? 1 : open ? 3 : 2,
+    totalStages: 3,
+    progress: closed ? 1 / 3 : open ? 1 : 2 / 3,
+    score,
+    phase,
+    issueKeys: [],
+    suggestions: [suggestion],
+  });
+}
+
+function evaluateDip(metrics) {
+  const elbow = metrics.elbowAverage;
+  if (!Number.isFinite(elbow)) {
+    return noPose('Turn slightly sideways and keep your shoulder, elbow, and wrist visible.', metrics.confidence);
+  }
+
+  const top = elbow >= 150;
+  const bottom = elbow <= 105;
+  const phase = top ? 'top' : bottom ? 'bottom' : 'lowering';
+  const score = top
+    ? scoreAtTarget(elbow, 165, 25)
+    : bottom
+      ? scoreAtTarget(elbow, 95, 35)
+      : 0.58;
+  const issueKeys = [];
+  const suggestions = [];
+
+  if (elbow < 60) {
+    issueKeys.push('deep_elbow_bend');
+    suggestions.push('Use a smaller dip range and keep your shoulders comfortable.');
+  }
+  if (!suggestions.length) {
+    suggestions.push(bottom
+      ? 'Press through your hands and straighten your arms without locking the elbows.'
+      : 'Lower with control, keeping your shoulders relaxed and close to the support.');
+  }
+
+  return result('dip', metrics, {
+    stage: top ? 1 : bottom ? 3 : 2,
+    totalStages: 3,
+    progress: top ? 1 / 3 : bottom ? 1 : 2 / 3,
     score,
     phase,
     issueKeys,

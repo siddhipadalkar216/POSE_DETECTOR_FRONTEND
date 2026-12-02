@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><title>Local Pose Coach benchmark</title>
+<script type="importmap">{"imports":{"@mediapipe/tasks-vision":"./node_modules/@mediapipe/tasks-vision/vision_bundle.mjs"}}</script>
+</head><body><pre id="results">Benchmark starting...</pre>
+<script type="module">
+try { await import('./src/benchmark.js'); }
+catch (error) { document.getElementById('results').textContent = JSON.stringify({status:'module-error',error:String(error?.stack||error)}); }
+</script></body></html>
