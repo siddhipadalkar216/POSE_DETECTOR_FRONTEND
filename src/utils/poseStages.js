@@ -105,8 +105,9 @@ function getMeasurements(landmarks, aspectRatio) {
   const nose = point(landmarks, 0, aspectRatio);
   const leftWrist = point(landmarks, 15, aspectRatio);
   const rightWrist = point(landmarks, 16, aspectRatio);
+  const wristVisible = Boolean(leftWrist || rightWrist);
   const wristPairVisible = Boolean(leftWrist && rightWrist);
-  const wristHeight = wristPairVisible ? mean([leftWrist.y, rightWrist.y]) : null;
+  const wristHeight = wristVisible ? mean([leftWrist?.y, rightWrist?.y]) : null;
   const shoulderHeight = shoulders?.y ?? mean([leftShoulder?.y, rightShoulder?.y]);
   const hipHeight = hips?.y ?? mean([leftHip?.y, rightHip?.y]);
   const handsOverhead = Number.isFinite(wristHeight) && Number.isFinite(shoulderHeight)
@@ -167,6 +168,7 @@ function getMeasurements(landmarks, aspectRatio) {
     bodyInclination,
     handsOverhead,
     handsAtChest,
+    wristVisible,
     wristPairVisible,
     noseVisible: Boolean(nose),
     raisedAnkleDiff,
@@ -238,26 +240,6 @@ export function evaluatePose(exerciseName, landmarks = [], options = {}) {
   return noPose('Live coaching is not configured for this exercise yet.', metrics.confidence);
 }
 
-export function findAlternateExercise(selectedExerciseName, exerciseNames = [], landmarks = [], options = {}, selectedEvaluation = null) {
-  const selectedKey = (selectedExerciseName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (!selectedKey || !Array.isArray(exerciseNames) || !landmarks?.length) return null;
-
-  let bestMatch = null;
-  for (const candidateName of exerciseNames) {
-    const candidateKey = (candidateName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (!candidateKey || candidateKey === selectedKey) continue;
-    const candidate = evaluatePose(candidateName, landmarks, options);
-    if (!candidate.detected || candidate.confidence < 0.55) continue;
-    if (!bestMatch || candidate.score > bestMatch.score) {
-      bestMatch = { name: candidateName, score: candidate.score };
-    }
-  }
-
-  const selectedScore = selectedEvaluation?.detected ? selectedEvaluation.score : 0;
-  if (!bestMatch || bestMatch.score < 0.84 || bestMatch.score - selectedScore < 0.2) return null;
-  return bestMatch.name;
-}
-
 function evaluateSquat(metrics, isChair) {
   const { kneeAverage, leftKnee, rightKnee, torsoTilt } = metrics;
   if (!Number.isFinite(kneeAverage)) {
@@ -266,8 +248,8 @@ function evaluateSquat(metrics, isChair) {
 
   const kneeDifference = Number.isFinite(leftKnee) && Number.isFinite(rightKnee) ? Math.abs(leftKnee - rightKnee) : 0;
   const hasBothKnees = Number.isFinite(leftKnee) && Number.isFinite(rightKnee);
-  const standing = kneeAverage > 155;
-  const bottom = kneeAverage <= 115;
+  const standing = kneeAverage > 150;
+  const bottom = kneeAverage <= 120;
   const phase = standing ? 'setup' : bottom ? 'depth' : 'lowering';
   const stage = standing ? 1 : bottom ? 3 : 2;
   const depthScore = scoreAtTarget(kneeAverage, isChair ? 100 : 95, 15);
@@ -333,7 +315,8 @@ function evaluateLunge(metrics) {
   }
 
   const standing = frontKnee > 150;
-  const stage = standing ? 1 : frontKnee <= 105 && backKnee >= 140 ? 3 : 2;
+  const bottom = frontKnee <= 120;
+  const stage = standing ? 1 : bottom ? 3 : 2;
   const frontScore = scoreAtTarget(frontKnee, 100, 25);
   const backScore = scoreAtTarget(backKnee, 160, 25);
   const torsoScore = scoreAtTarget(torsoTilt, 8, 22);
@@ -366,7 +349,7 @@ function evaluateLunge(metrics) {
     totalStages: 3,
     progress: stage / 3,
     score,
-    phase: standing ? 'setup' : stage === 3 ? 'depth' : 'lowering',
+    phase: standing ? 'setup' : bottom ? 'depth' : 'lowering',
     issueKeys,
     suggestions,
   });
@@ -478,8 +461,8 @@ function evaluatePushup(metrics) {
     return noPose('Turn sideways and keep one shoulder, elbow, wrist, hip and ankle visible.', metrics.confidence);
   }
 
-  const atTop = elbow >= 150;
-  const atBottom = elbow <= 115;
+  const atTop = elbow >= 145;
+  const atBottom = elbow <= 125;
   const horizontalBody = Number.isFinite(metrics.bodyInclination) && metrics.bodyInclination <= 45;
   const phase = !horizontalBody ? 'setup' : atTop ? 'top' : atBottom ? 'bottom' : 'lowering';
   const stage = atTop ? 1 : atBottom ? 3 : 2;
@@ -529,8 +512,8 @@ function evaluateDumbbellCurl(metrics) {
     return noPose('Face partly sideways and keep at least one shoulder, elbow, and wrist visible.', metrics.confidence);
   }
 
-  const flexed = elbow <= 70;
-  const extended = elbow >= 145;
+  const flexed = elbow <= 85;
+  const extended = elbow >= 135;
   const phase = flexed ? 'flexed' : extended ? 'extended' : 'curling';
   const elbowDifference = Number.isFinite(metrics.leftElbow) && Number.isFinite(metrics.rightElbow)
     ? Math.abs(metrics.leftElbow - metrics.rightElbow)
@@ -570,12 +553,12 @@ function evaluateDumbbellCurl(metrics) {
 
 function evaluateShoulderPress(metrics) {
   const elbow = metrics.elbowAverage;
-  if (!Number.isFinite(elbow) || !metrics.wristPairVisible) {
-    return noPose('Keep both elbows and wrists visible while pressing overhead.', metrics.confidence);
+  if (!Number.isFinite(elbow) || !metrics.wristVisible) {
+    return noPose('Keep at least one elbow and wrist visible while pressing overhead.', metrics.confidence);
   }
 
-  const overhead = metrics.handsOverhead && elbow >= 135;
-  const bottom = metrics.handsAtChest && elbow <= 125;
+  const overhead = metrics.handsOverhead && elbow >= 125;
+  const bottom = metrics.handsAtChest && elbow <= 130;
   const phase = overhead ? 'overhead' : bottom ? 'bottom' : 'pressing';
   const score = overhead
     ? scoreAtTarget(elbow, 165, 25)
@@ -617,7 +600,7 @@ function evaluateJumpingJack(metrics) {
 
   const footSpan = Math.abs(metrics.leftAnkle.x - metrics.rightAnkle.x);
   const stanceRatio = footSpan / Math.max(metrics.shoulderSpan, 0.05);
-  const open = metrics.handsOverhead && stanceRatio >= 1.35;
+  const open = metrics.handsOverhead && stanceRatio >= 1.2;
   const closed = !metrics.handsOverhead && stanceRatio <= 1.2;
   const phase = open ? 'open' : closed ? 'closed' : 'moving';
   const armScore = metrics.handsOverhead ? 1 : 0.55;
@@ -650,8 +633,8 @@ function evaluateDip(metrics) {
     return noPose('Turn slightly sideways and keep your shoulder, elbow, and wrist visible.', metrics.confidence);
   }
 
-  const top = elbow >= 150;
-  const bottom = elbow <= 105;
+  const top = elbow >= 145;
+  const bottom = elbow <= 120;
   const phase = top ? 'top' : bottom ? 'bottom' : 'lowering';
   const score = top
     ? scoreAtTarget(elbow, 165, 25)

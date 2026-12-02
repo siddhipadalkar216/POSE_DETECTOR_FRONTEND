@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createLog, fetchExercises, getTtsStatus } from '../services/api';
 import CanvasOverlay from '../components/CanvasOverlay';
-import { evaluatePose, findAlternateExercise } from '../utils/poseStages';
+import { evaluatePose } from '../utils/poseStages';
 import {
   buildSessionSummary,
   createSessionMetrics,
@@ -161,7 +161,6 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
   const latestCueRef = useRef('');
   const counterRef = useRef(createExerciseCounter());
   const latestRepCountRef = useRef(0);
-  const alternateExerciseRef = useRef({ name: '', frames: 0 });
   const sessionDurationMsRef = useRef(0);
   const sessionStartedAtRef = useRef(0);
   const lastScoreUiUpdateRef = useRef(0);
@@ -469,7 +468,6 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
       lastScoreUiUpdateRef.current = 0;
       counterRef.current = createExerciseCounter(exercise?.name || '');
       latestRepCountRef.current = 0;
-      alternateExerciseRef.current = { name: '', frames: 0 };
       setRepCount(0);
       setSessionScorePercent(null);
       setSessionCoveragePercent(null);
@@ -632,27 +630,8 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
               setSessionTimerStarted(true);
               setModelStatus('Full body detected. Your timer has started; keep the movement in frame for coaching.');
             }
-            const alternateExercise = findAlternateExercise(
-              exerciseName,
-              exercises.map(item => item.name),
-              landmarks,
-              { aspectRatio: video.videoWidth / video.videoHeight },
-              evaluation,
-            );
-            if (alternateExercise) {
-              alternateExerciseRef.current = alternateExerciseRef.current.name === alternateExercise
-                ? { name: alternateExercise, frames: alternateExerciseRef.current.frames + 1 }
-                : { name: alternateExercise, frames: 1 };
-            } else {
-              alternateExerciseRef.current = { name: '', frames: 0 };
-            }
-            const mismatchConfirmed = alternateExerciseRef.current.frames >= 5;
-            const mismatchCue = mismatchConfirmed
-              ? `This looks like ${alternateExerciseRef.current.name}, not the selected ${exerciseName}. Switch the exercise or return to ${exerciseName}.`
-              : '';
             const poseUsable = timedSessionActive
-              && isPoseUsable(exerciseName, landmarks, evaluation)
-              && !mismatchConfirmed;
+              && isPoseUsable(exerciseName, landmarks, evaluation);
             const sampleTime = Date.now();
             counterRef.current = updateExerciseCounter(
               exerciseName,
@@ -692,19 +671,15 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
               const cue = currentRisk.level !== 'low' ? currentRisk.message : evaluation.suggestions[0];
               updateSpeechGate(fullBodyVisible, cue);
             } else {
-              const unavailableSuggestions = mismatchCue
-                ? [mismatchCue]
-                : !timedSessionActive
-                  ? ['Move back until your head, hips, knees and feet are visible. The timer starts when your full body is in frame.']
-                  : evaluation.detected && !fullBodyVisible
-                    ? ['Keep your full body in frame for live coaching.']
+              const unavailableSuggestions = !timedSessionActive
+                ? ['Move back until your head, hips, knees and feet are visible. The timer starts when your full body is in frame.']
+                : evaluation.detected && !fullBodyVisible
+                  ? ['Keep your full body in frame for live coaching.']
                   : evaluation.suggestions;
               if (timedSessionActive) {
                 recordSessionSample(sessionRef.current, {
                   ...evaluation,
                   detected: false,
-                  poseMismatch: mismatchConfirmed,
-                  issueKeys: mismatchConfirmed ? ['different_exercise'] : evaluation.issueKeys,
                   suggestions: unavailableSuggestions,
                 }, sampleTime);
               }
@@ -722,17 +697,16 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
               setAnalysis({
                 ...evaluation,
                 detected: false,
-                overall_score: evaluation.detected && !mismatchConfirmed ? evaluation.score : 0,
+                overall_score: evaluation.detected ? evaluation.score : 0,
                 phase: 'unavailable',
-                poseMismatch: mismatchConfirmed,
                 suggestions: unavailableSuggestions,
                 landmarks: evaluation.detected ? landmarks : [],
               });
-              const cue = mismatchCue || (currentRisk.level !== 'low'
+              const cue = currentRisk.level !== 'low'
                 ? currentRisk.message
                 : evaluation.detected && !fullBodyVisible
-                  ? 'Keep your head, hips, knees and feet in frame for this balance pose.'
-                  : evaluation.suggestions[0] || 'Keep your full body in view so I can coach your movement.');
+                  ? 'Keep your full body in frame for live coaching.'
+                  : evaluation.suggestions[0] || 'Keep your full body in view so I can coach your movement.';
               updateSpeechGate(timedSessionActive && fullBodyVisible, cue);
             }
           } catch {

@@ -1,7 +1,8 @@
 const STATIC_HOLD_EXERCISES = ['warrior', 'tree'];
 const HOLD_TARGET_MS = 3000;
-const PHASE_DWELL_MS = 180;
-const REP_COOLDOWN_MS = 700;
+const HOLD_RELEASE_DWELL_MS = 350;
+const PHASE_DWELL_MS = 100;
+const REP_COOLDOWN_MS = 250;
 
 function exerciseKey(exerciseName = '') {
   const name = exerciseName.toLowerCase();
@@ -28,6 +29,7 @@ export function createExerciseCounter(exerciseName = '') {
     lastCountAt: null,
     holdSince: null,
     holdCounted: false,
+    holdReleaseSince: null,
   };
 }
 
@@ -38,25 +40,29 @@ export function getCounterLabel(exerciseName = '') {
 export function updateExerciseCounter(exerciseName, evaluation, counter, timestamp = Date.now()) {
   const key = exerciseKey(exerciseName);
   const current = counter?.exercise === key ? counter : createExerciseCounter(exerciseName);
-  if (!evaluation?.detected) {
-    current.targetSince = null;
-    current.returnSince = null;
-    current.holdSince = null;
-    return current;
-  }
-
   if (STATIC_HOLD_EXERCISES.includes(key)) {
-    if (evaluation.phase !== 'hold') {
-      current.holdSince = null;
-      current.holdCounted = false;
+    if (!evaluation?.detected || evaluation.phase !== 'hold') {
+      current.holdReleaseSince ??= timestamp;
+      if (timestamp - current.holdReleaseSince >= HOLD_RELEASE_DWELL_MS) {
+        current.holdSince = null;
+        current.holdCounted = false;
+        current.holdReleaseSince = null;
+      }
       return current;
     }
+    current.holdReleaseSince = null;
     current.holdSince ??= timestamp;
     if (!current.holdCounted && timestamp - current.holdSince >= HOLD_TARGET_MS) {
       current.count += 1;
       current.lastCountAt = timestamp;
       current.holdCounted = true;
     }
+    return current;
+  }
+
+  if (!evaluation?.detected) {
+    current.targetSince = null;
+    current.returnSince = null;
     return current;
   }
 
