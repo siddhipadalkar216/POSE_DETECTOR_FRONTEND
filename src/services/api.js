@@ -59,12 +59,37 @@ export async function fetchExercises() {
   return uniqueExercises(data.exercises);
 }
 
-export async function fetchLogs(token) {
+export async function fetchWorkoutHistory(token) {
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const res = await fetch(`${API_BASE_URL}/api/v1/logs`, { headers });
-  if (!res.ok) return [];
+  if (!res.ok) return { logs: [], hiddenCount: 0 };
   const data = await res.json();
-  return data.logs || [];
+  return {
+    logs: Array.isArray(data.logs) ? data.logs : [],
+    hiddenCount: Number.isFinite(data.hidden_count) ? data.hidden_count : 0,
+  };
+}
+
+export async function fetchLogs(token) {
+  return (await fetchWorkoutHistory(token)).logs;
+}
+
+async function updateWorkoutHistory(token, path, method) {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || 'Workout history could not be updated.');
+  return data;
+}
+
+export async function hideAllWorkouts(token) {
+  return updateWorkoutHistory(token, '/api/v1/logs', 'DELETE');
+}
+
+export async function restoreHiddenWorkouts(token) {
+  return updateWorkoutHistory(token, '/api/v1/logs/restore', 'POST');
 }
 
 export async function createLog(token, payload) {

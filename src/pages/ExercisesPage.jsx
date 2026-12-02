@@ -130,6 +130,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
   const [cameraFacingMode, setCameraFacingMode] = useState('environment');
   const [durationSeconds, setDurationSeconds] = useState(40);
   const [remainingSeconds, setRemainingSeconds] = useState(40);
+  const [sessionTimerStarted, setSessionTimerStarted] = useState(false);
   const [timeProgress, setTimeProgress] = useState(0);
   const [sessionScorePercent, setSessionScorePercent] = useState(null);
   const [sessionCoveragePercent, setSessionCoveragePercent] = useState(null);
@@ -269,6 +270,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     setRepCount(0);
     setSessionScorePercent(null);
     setSessionCoveragePercent(null);
+    setSessionTimerStarted(false);
     setTimeProgress(0);
     speechGateRef.current = false;
     latestCueRef.current = '';
@@ -347,6 +349,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     }
     cancelAnimationFrame(rafRef.current);
     setRunning(false);
+    setSessionTimerStarted(false);
     sessionStartedAtRef.current = 0;
     if (savePromise) {
       setModelStatus('Saving your movement summary...');
@@ -397,6 +400,10 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     const startVersion = cameraStartVersionRef.current + 1;
     cameraStartVersionRef.current = startVersion;
     startInProgressRef.current = true;
+    sessionStartedAtRef.current = 0;
+    setSessionTimerStarted(false);
+    setRemainingSeconds(durationSeconds);
+    setTimeProgress(0);
     setCameraStarting(true);
     try {
       setCameraError('');
@@ -455,9 +462,10 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
         /^\d+$/.test(selectedExerciseId) ? Number(selectedExerciseId) : null,
         exercise?.name || 'Exercise',
       );
+      sessionRef.current.startedAt = 0;
       sessionRef.current.movementLabel = getCounterLabel(exercise?.name || '');
       sessionDurationMsRef.current = durationSeconds * 1000;
-      sessionStartedAtRef.current = Date.now();
+      sessionStartedAtRef.current = 0;
       lastScoreUiUpdateRef.current = 0;
       counterRef.current = createExerciseCounter(exercise?.name || '');
       latestRepCountRef.current = 0;
@@ -470,16 +478,18 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
       lastPoseRef.current = 0;
       smoothedScoreRef.current = null;
       setRisk(getSessionRisk(null));
-      setModelStatus('Live pose coaching is on. Move naturally; I will cue the selected exercise.');
+      setModelStatus('Camera is ready. Move back until your full body is visible; the timer starts then.');
       setSpeechMessage('');
       lastSpokenRef.current = { text: '', timestamp: 0 };
-      updateSpeechGate(true);
+      updateSpeechGate(false);
       setRunning(true);
     } catch (error) {
       if (startVersion !== cameraStartVersionRef.current) return;
       setCameraError(error?.message || 'Camera permission denied or unavailable.');
       setModelStatus('Camera could not be started.');
       setRunning(false);
+      setSessionTimerStarted(false);
+      sessionStartedAtRef.current = 0;
       const stream = streamRef.current;
       if (stream) stream.getTracks().forEach(track => track.stop());
       streamRef.current = null;
@@ -559,7 +569,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
   }
 
   useEffect(() => {
-    if (!running) return undefined;
+    if (!running || !sessionTimerStarted) return undefined;
     const tick = () => {
       const durationMs = sessionDurationMsRef.current;
       const startedAt = sessionStartedAtRef.current;
@@ -573,7 +583,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
     tick();
     const timer = window.setInterval(tick, 250);
     return () => window.clearInterval(timer);
-  }, [running]);
+  }, [running, sessionTimerStarted]);
 
   function handleExerciseChange(event) {
     if (running || startInProgressRef.current) stopCamera();
@@ -611,6 +621,17 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
               aspectRatio: video.videoWidth / video.videoHeight,
             });
             const fullBodyVisible = hasFullBodyPose(landmarks);
+            let timedSessionActive = Boolean(sessionStartedAtRef.current);
+            if (fullBodyVisible && !timedSessionActive) {
+              sessionStartedAtRef.current = Date.now();
+              if (sessionRef.current) {
+                sessionRef.current.startedAt = sessionStartedAtRef.current;
+                sessionRef.current.lastSampleAt = sessionStartedAtRef.current;
+              }
+              timedSessionActive = true;
+              setSessionTimerStarted(true);
+              setModelStatus('Full body detected. Your timer has started; keep the movement in frame for coaching.');
+            }
             const alternateExercise = findAlternateExercise(
               exerciseName,
               exercises.map(item => item.name),
@@ -629,7 +650,9 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
             const mismatchCue = mismatchConfirmed
               ? `This looks like ${alternateExerciseRef.current.name}, not the selected ${exerciseName}. Switch the exercise or return to ${exerciseName}.`
               : '';
-            const poseUsable = isPoseUsable(exerciseName, landmarks, evaluation) && !mismatchConfirmed;
+            const poseUsable = timedSessionActive
+              && isPoseUsable(exerciseName, landmarks, evaluation)
+              && !mismatchConfirmed;
             const sampleTime = Date.now();
             counterRef.current = updateExerciseCounter(
               exerciseName,
@@ -667,20 +690,24 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
                 landmarks,
               });
               const cue = currentRisk.level !== 'low' ? currentRisk.message : evaluation.suggestions[0];
-              updateSpeechGate(true, cue);
+              updateSpeechGate(fullBodyVisible, cue);
             } else {
               const unavailableSuggestions = mismatchCue
                 ? [mismatchCue]
-                : evaluation.detected && !fullBodyVisible
-                  ? ['Keep your head, hips, knees and feet in frame for this balance pose.']
+                : !timedSessionActive
+                  ? ['Move back until your head, hips, knees and feet are visible. The timer starts when your full body is in frame.']
+                  : evaluation.detected && !fullBodyVisible
+                    ? ['Keep your full body in frame for live coaching.']
                   : evaluation.suggestions;
-              recordSessionSample(sessionRef.current, {
-                ...evaluation,
-                detected: false,
-                poseMismatch: mismatchConfirmed,
-                issueKeys: mismatchConfirmed ? ['different_exercise'] : evaluation.issueKeys,
-                suggestions: unavailableSuggestions,
-              }, sampleTime);
+              if (timedSessionActive) {
+                recordSessionSample(sessionRef.current, {
+                  ...evaluation,
+                  detected: false,
+                  poseMismatch: mismatchConfirmed,
+                  issueKeys: mismatchConfirmed ? ['different_exercise'] : evaluation.issueKeys,
+                  suggestions: unavailableSuggestions,
+                }, sampleTime);
+              }
               if (sessionRef.current && sampleTime - lastScoreUiUpdateRef.current >= 500) {
                 const { scoreTotal, sampleCount, totalFrames } = sessionRef.current;
                 if (totalFrames) {
@@ -689,7 +716,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
                 }
                 lastScoreUiUpdateRef.current = sampleTime;
               }
-              const currentRisk = getSessionRisk(sessionRef.current);
+              const currentRisk = getSessionRisk(timedSessionActive ? sessionRef.current : null);
               updateRisk(currentRisk);
               smoothedScoreRef.current = null;
               setAnalysis({
@@ -706,10 +733,10 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
                 : evaluation.detected && !fullBodyVisible
                   ? 'Keep your head, hips, knees and feet in frame for this balance pose.'
                   : evaluation.suggestions[0] || 'Keep your full body in view so I can coach your movement.');
-              updateSpeechGate(true, cue);
+              updateSpeechGate(timedSessionActive && fullBodyVisible, cue);
             }
           } catch {
-            updateSpeechGate(true, 'Pose tracking paused briefly. Keep your full body in view and adjust the camera.');
+            updateSpeechGate(false);
             setModelStatus('Pose tracking paused briefly. Keep your full body in view.');
           }
         }
@@ -872,14 +899,14 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
             )}
             {running && (
               <div className="camera-live">
-                Live coaching
+                {sessionTimerStarted ? 'Live coaching · timer running' : 'Show your full body to start the timer'}
               </div>
             )}
           </div>
           <div className="camera-controls">
             <div className="text-xs text-neutral-400">
               <div>{modelStatus}</div>
-              <div className="mt-1">The back camera is selected when available. Switch cameras during a session. Keep the joints needed for the selected exercise visible.</div>
+              <div className="mt-1">The back camera is selected when available. Your timer and voice cues start after your full body is detected.</div>
             </div>
             <div className="flex flex-wrap gap-3">
               {running && (
@@ -905,7 +932,7 @@ export default function ExercisesPage({ language = 'en', onLanguageChange = () =
           </div>
           <div className="session-meter">
             <div className="session-meter-row">
-              <div><span>{running ? 'Time left' : 'Session limit'}</span><strong>{formatDuration(running ? remainingSeconds : durationSeconds)}</strong></div>
+      <div><span>{running ? sessionTimerStarted ? 'Time left' : 'Waiting for full body' : 'Session limit'}</span><strong>{formatDuration(running ? remainingSeconds : durationSeconds)}</strong></div>
               <div><span>{getCounterLabel(selectedExercise?.name || '')} completed</span><strong>{repCount}</strong></div>
             <div><span>Pose tracking</span><strong>{sessionCoveragePercent == null ? '—' : `${sessionCoveragePercent}%`}</strong></div>
               <div><span>Time progress</span><strong>{timeProgress}%</strong></div>
