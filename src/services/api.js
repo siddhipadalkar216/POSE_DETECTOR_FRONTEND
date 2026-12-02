@@ -1,3 +1,5 @@
+import { uniqueExercises } from '../utils/exercises';
+
 // Empty by default so development and production can proxy /api on the same origin.
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -54,7 +56,7 @@ export async function fetchExercises() {
   const res = await fetch(`${API_BASE_URL}/api/v1/exercises`);
   if (!res.ok) return [];
   const data = await res.json();
-  return data.exercises || [];
+  return uniqueExercises(data.exercises);
 }
 
 export async function fetchLogs(token) {

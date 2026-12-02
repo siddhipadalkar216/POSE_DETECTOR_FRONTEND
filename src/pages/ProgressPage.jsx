@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { fetchLogs } from '../services/api';
+import { normalizeExerciseName } from '../utils/exercises';
 
 function readSummary(log) {
   const summary = log?.landmarks;
@@ -31,7 +32,7 @@ function readEntries(logs) {
       : savedScore;
     return [{
       name,
-      key: name.toLowerCase(),
+      key: normalizeExerciseName(name),
       date,
       day: dayKey(date),
       month: monthKey(date),

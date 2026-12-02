@@ -1,10 +1,5 @@
 import { Link } from 'react-router-dom';
-
-const highlights = [
-  { number: '01', title: 'Move in frame', copy: 'Set your camera far enough back to keep your full body visible.', color: 'mint' },
-  { number: '02', title: 'Get real-time cues', copy: 'See your form and hear short prompts once you begin the movement.', color: 'blue' },
-  { number: '03', title: 'Build your range', copy: 'Review mobility trends and repeated form signals after each workout.', color: 'pink' },
-];
+import FeaturesGrid from '../components/smoothui/features-1';
 
 export default function StudioHomePage() {
   return (
@@ -47,19 +42,7 @@ export default function StudioHomePage() {
         </div>
       </section>
 
-      <section className="home-how">
-        <div className="section-title-row"><div><p className="eyebrow">THREE STEPS · ONE BETTER REP</p><h2>Coaching that stays clear.</h2></div><span className="section-scribble">✳</span></div>
-        <div className="highlight-grid">
-          {highlights.map(item => (
-            <article className={`neo-card highlight-card highlight-${item.color}`} key={item.number}>
-              <span className="highlight-number">{item.number}</span>
-              <h3>{item.title}</h3>
-              <p>{item.copy}</p>
-              <span className="highlight-arrow" aria-hidden="true">↗</span>
-            </article>
-          ))}
-        </div>
-      </section>
+      <FeaturesGrid />
 
       <footer className="home-footer"><strong>POSE COACH</strong><span>Move well. Keep learning.</span><Link to="/settings">VOICE SETTINGS ↗</Link></footer>
     </div>

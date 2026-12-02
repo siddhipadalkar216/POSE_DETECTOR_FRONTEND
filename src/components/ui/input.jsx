@@ -10,5 +10,4 @@ export function Input({ className = '', type = 'text', ...props }) {
     />
   );
 }
-import { cn } from '@/lib/utils';
 
